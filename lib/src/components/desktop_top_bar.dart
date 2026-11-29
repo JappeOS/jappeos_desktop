@@ -117,6 +117,7 @@ class _DTopbarButtonNewState extends State<DTopbarButtonNew> {
   static const double _kIconSize = 17;
   static const double _kHeight = 26;
 
+  GlobalKeybindService? _keybinds;
   Offset _globalPosition = Offset.zero;
   LogicalKeySet? _registeredShortcut;
 
@@ -139,17 +140,17 @@ class _DTopbarButtonNewState extends State<DTopbarButtonNew> {
   }
 
   void _updateKeybindRegistration() {
-    final keybinds = GlobalKeybindScope.of(context);
+    _keybinds = GlobalKeybindScope.of(context);
 
     // Unregister the old shortcut if it changed or was removed
     if (_registeredShortcut != null) {
-      keybinds.unregister(_registeredShortcut!, _handleKeybind);
+      _keybinds!.unregister(_registeredShortcut!, _handleKeybind);
       _registeredShortcut = null;
     }
 
     // Register the new one
     if (widget.shortcut != null) {
-      keybinds.register(widget.shortcut!, _handleKeybind);
+      _keybinds!.register(widget.shortcut!, _handleKeybind);
       _registeredShortcut = widget.shortcut;
     }
   }
@@ -157,8 +158,7 @@ class _DTopbarButtonNewState extends State<DTopbarButtonNew> {
   @override
   void dispose() {
     if (_registeredShortcut != null) {
-      final keybinds = GlobalKeybindScope.of(context);
-      keybinds.unregister(_registeredShortcut!, _handleKeybind);
+      _keybinds?.unregister(_registeredShortcut!, _handleKeybind);
     }
     super.dispose();
   }
