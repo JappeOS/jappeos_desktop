@@ -156,8 +156,9 @@ class DesktopState extends State<Desktop> {
             if (snapshot.connectionState != ConnectionState.done) {
               return SizedBox.shrink();
             }
-            return Consumer<GreeterLockscreenProvider>(
-              builder: (context, auth, _) {
+            return Consumer<GreeterProvider>(
+              builder: (context, auth0, _) {
+                final auth = auth0 as GreeterLockscreenProvider;
                 final disableWm = !auth.isLoggedIn;
                 if (disableWm != _disableWindowManger) {
                   setState(() => _disableWindowManger = disableWm);
@@ -185,8 +186,8 @@ class DesktopState extends State<Desktop> {
             );
           }
         ),
-        monitorOverlayBuilder: (context, monitor) => Consumer<GreeterLockscreenProvider>(
-          builder: (context, auth, _) => monitor.isPrimary && auth.isLoggedIn
+        monitorOverlayBuilder: (context, monitor) => Consumer<GreeterProvider>(
+          builder: (context, auth, _) => monitor.isPrimary && (auth as GreeterLockscreenProvider).isLoggedIn
           ? Stack(
             children: _buildDesktopOverlayLayers(context, monitor),
           ) : const SizedBox.shrink(),

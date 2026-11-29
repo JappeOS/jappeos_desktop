@@ -16,6 +16,7 @@
 
 // ignore_for_file: library_private_types_in_public_api
 
+import 'package:jappeos_greeter/jappeos_greeter.dart';
 import 'package:jappeos_services/jappeos_services.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
@@ -199,7 +200,8 @@ class _QuickSettingsPowerPanel extends StatelessWidget {
         icon: const Icon(Icons.lock),
         onPressed: () async {
           try {
-            final greeter = context.read<GreeterLockscreenProvider>();
+            final greeter = context.read<GreeterProvider>()
+                as GreeterLockscreenProvider;
             await greeter.lock();
           } catch (e) {
             debugPrint("Failed to lock session: $e");
