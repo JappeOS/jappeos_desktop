@@ -1,7 +1,7 @@
 name: jappeos_desktop
 description: Desktop environment for JappeOS.
 publish_to: 'none'
-version: 1.4.2
+version: 1.5.0
 google_sign_in_web: ^0.9.1
 
 environment:
@@ -30,6 +30,11 @@ dependencies:
     git:
       url: https://github.com/JappeOS/jappeos_desktop_base.git
       ref: main
+
+  jappeos_greeter:
+    git:
+      url: https://github.com/JappeOS/jappeos_greeter.git
+      ref: dev
 
   jappeos_services:
     git:

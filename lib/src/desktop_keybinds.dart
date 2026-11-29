@@ -7,6 +7,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart';
 import 'desktop_menu_manager/desktop_menu_controller.dart';
 import 'desktop_menu_manager/desktop_menu_registry.dart';
 import 'desktop_menu_manager/menus/switcher_menu.dart';
+import 'provider/greeter_lockscreen_provider.dart';
 
 class DesktopKeybinds extends StatefulWidget {
   final DesktopMenuRegistry registry;
@@ -35,6 +36,7 @@ class _DesktopKeybindsState extends State<DesktopKeybinds> {
   final _kKeyAudioMicrophoneToggle = LogicalKeySet(LogicalKeyboardKey.microphoneToggle);
   final _kKeyAudioMicrophoneMute = LogicalKeySet(LogicalKeyboardKey.microphoneVolumeMute);
   final _kKeyDmenuSwitcherOpen = LogicalKeySet(LogicalKeyboardKey.alt, LogicalKeyboardKey.tab);
+  final _kKeyLockSession = LogicalKeySet(LogicalKeyboardKey.superKey, LogicalKeyboardKey.keyL);
 
   bool _altPressed = false;
 
@@ -57,6 +59,7 @@ class _DesktopKeybindsState extends State<DesktopKeybinds> {
     keybinds.register(_kKeyAudioMicrophoneToggle, _audioHandleMicrophoneToggle);
     keybinds.register(_kKeyAudioMicrophoneMute, _audioHandleMicrophoneToggle);
     keybinds.register(_kKeyDmenuSwitcherOpen, _dmenuSwitcherHandleOpen);
+    keybinds.register(_kKeyLockSession, _sessionHandleLock);
   }
 
   @override
@@ -70,6 +73,7 @@ class _DesktopKeybindsState extends State<DesktopKeybinds> {
     keybinds.unregister(_kKeyAudioMicrophoneToggle, _audioHandleMicrophoneToggle);
     keybinds.unregister(_kKeyAudioMicrophoneMute, _audioHandleMicrophoneToggle);
     keybinds.unregister(_kKeyDmenuSwitcherOpen, _dmenuSwitcherHandleOpen);
+    keybinds.unregister(_kKeyLockSession, _sessionHandleLock);
     super.dispose();
   }
 
@@ -163,6 +167,12 @@ class _DesktopKeybindsState extends State<DesktopKeybinds> {
     // TODO
     print("TODO: Close dmenu switcher");
     widget.menuController.closeMenu();
+    return true;
+  }
+
+  bool _sessionHandleLock() {
+    final greeter = context.read<GreeterLockscreenProvider>();
+    greeter.lock();
     return true;
   }
 }

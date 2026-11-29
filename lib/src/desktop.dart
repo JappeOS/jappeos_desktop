@@ -16,6 +16,8 @@
 
 import 'package:flutter/services.dart';
 import 'package:jappeos_desktop_base/jappeos_desktop_base.dart';
+import 'package:jappeos_greeter/jappeos_greeter.dart';
+import 'package:jappeos_services/jappeos_services.dart';
 import 'package:jdwm/jdwm.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
@@ -39,7 +41,7 @@ import 'desktop_overlay_manager/desktop_osd_layer.dart';
 import 'desktop_overlay_manager/overlays/audio_input_overlay.dart';
 import 'desktop_overlay_manager/overlays/audio_output_overlay.dart';
 import 'lifecycle_handler.dart';
-import 'provider/auth_provider.dart';
+import 'provider/greeter_lockscreen_provider.dart';
 import 'provider/desktop_entry_provider.dart';
 import 'provider/gpu_info_provider.dart';
 
@@ -63,6 +65,8 @@ class DesktopState extends State<Desktop> {
   late final DesktopMenuController _menuController;
   final DesktopMenuRegistry _menuRegistry = DesktopMenuRegistry();
   late final GlobalKeybindService _keybinds;
+  bool _disableWindowManger = false;
+  Future<void>? _greeterInitFuture;
 
   final _shortcuts = <LogicalKeySet, Intent>{
     LogicalKeySet(LogicalKeyboardKey.alt, LogicalKeyboardKey.tab):
@@ -102,7 +106,18 @@ class DesktopState extends State<Desktop> {
         debugShowCheckedModeBanner: false,
         wmKey: _wmControllerKey,
         providers: [
-          ListenableProvider<AuthProvider>(create: (_) => AuthProvider()),
+          ListenableProvider<GreeterLockscreenProvider>(
+            create: (context) {
+              final p = GreeterLockscreenProvider(
+                context.read<SessionManagerService>(),
+              );
+              _greeterInitFuture = p.initialize(
+                context.read<AccountManagerService>()
+              );
+              return p;
+            },
+            lazy: false,
+          ),
           ListenableProvider<DesktopEntryProvider>(
             create: (_) => DesktopEntryProvider(),
             lazy: false,
@@ -117,6 +132,7 @@ class DesktopState extends State<Desktop> {
         shortcuts: _shortcuts,
         actions: _actions,
         keybinds: _keybinds,
+        disableWindowManager: _disableWindowManger,
         wrapBuilder: (_, p1) => DesktopKeybinds(
           registry: _menuRegistry,
           menuController: _menuController,
@@ -134,33 +150,47 @@ class DesktopState extends State<Desktop> {
           }
           return p1;
         },
-        monitorBuilder: (context, monitor) => Consumer<AuthProvider>(
-          builder: (context, auth, _) {
-            if (!auth.isLoggedIn) {
-              return _buildLoginScreen(auth); // TODO: Handle multiple monitors
+        monitorBuilder: (context, monitor) => FutureBuilder(
+          future: _greeterInitFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return SizedBox.shrink();
             }
-            return ContextMenu(
-              items: _buildContextMenuItems(),
-              child: Container(
-                width: monitor.bounds.width.toDouble(),
-                height: monitor.bounds.height.toDouble(),
-                decoration: const BoxDecoration(
-                  image: DecorationImage(
-                    image: AssetImage(DSKTP_UI_LAYER_BACKGROUND_WALLPAPER_DIR),
-                    fit: BoxFit.cover,
+            return Consumer<GreeterLockscreenProvider>(
+              builder: (context, auth, _) {
+                final disableWm = !auth.isLoggedIn;
+                if (disableWm != _disableWindowManger) {
+                  setState(() => _disableWindowManger = disableWm);
+                }
+                if (!auth.isLoggedIn) {
+                  if (monitor.isPrimary) {
+                    return _buildLoginScreen();
+                  }
+                  return SizedBox.shrink();
+                }
+                return ContextMenu(
+                  items: _buildContextMenuItems(),
+                  child: Container(
+                    width: monitor.bounds.width.toDouble(),
+                    height: monitor.bounds.height.toDouble(),
+                    decoration: const BoxDecoration(
+                      image: DecorationImage(
+                        image: AssetImage(DSKTP_UI_LAYER_BACKGROUND_WALLPAPER_DIR),
+                        fit: BoxFit.cover,
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             );
-          },
+          }
         ),
-        monitorOverlayBuilder: (context, monitor) => monitor.isPrimary
-            ? Consumer<AuthProvider>(
-                builder: (context, auth, _) => Stack(
-                  children: _buildDesktopOverlayLayers(context, auth, monitor),
-                ),
-              )
-            : const SizedBox.shrink(),
+        monitorOverlayBuilder: (context, monitor) => Consumer<GreeterLockscreenProvider>(
+          builder: (context, auth, _) => monitor.isPrimary && auth.isLoggedIn
+          ? Stack(
+            children: _buildDesktopOverlayLayers(context, monitor),
+          ) : const SizedBox.shrink(),
+        ),
       ),
     );
   }
@@ -192,17 +222,15 @@ class DesktopState extends State<Desktop> {
 
   List<Widget> _buildDesktopOverlayLayers(
     BuildContext context,
-    AuthProvider auth,
     MonitorConfig monitor,
   ) {
     return [
-      if (auth.isLoggedIn)
-        Positioned.fill(
-          child: DesktopPanelVisibility(
-            menuController: _menuController,
-            child: Stack(children: [_buildDock(), _buildTopBar()]),
-          ),
+      Positioned.fill(
+        child: DesktopPanelVisibility(
+          menuController: _menuController,
+          child: Stack(children: [_buildDock(), _buildTopBar()]),
         ),
+      ),
       DesktopNotificationArea(),
       Positioned.fill(
         top: DSKTP_UI_LAYER_TOPBAR_HEIGHT,
@@ -215,16 +243,8 @@ class DesktopState extends State<Desktop> {
     ];
   }
 
-  Widget _buildLoginScreen(AuthProvider auth) {
-    return Positioned.fill(
-      child: LoginScreen(
-        usersList: const ["Joe", "Mama"], // TODO
-        onLogin: (p0, p1) {
-          auth.logIn();
-          return null;
-        },
-      ),
-    );
+  Widget _buildLoginScreen() {
+    return Greeter();
   }
 
   Widget _buildDock() {

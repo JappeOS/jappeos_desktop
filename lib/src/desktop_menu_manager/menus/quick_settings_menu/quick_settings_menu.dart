@@ -21,6 +21,7 @@ import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
 import '../../../components/desktop_container.dart';
+import '../../../provider/greeter_lockscreen_provider.dart';
 import '../../desktop_menu_controller.dart';
 import 'quick_setting_tile.dart';
 import 'quick_settings/quick_setting_contributor.dart';
@@ -194,7 +195,17 @@ class _QuickSettingsPowerPanel extends StatelessWidget {
     items.addAll([
       if (!hasNoItems)
         const Spacer(),
-      IconButton.secondary(icon: const Icon(Icons.lock), onPressed: () {}),
+      IconButton.secondary(
+        icon: const Icon(Icons.lock),
+        onPressed: () async {
+          try {
+            final greeter = context.read<GreeterLockscreenProvider>();
+            await greeter.lock();
+          } catch (e) {
+            debugPrint("Failed to lock session: $e");
+          }
+        }
+      ),
       IconButton.secondary(icon: const Icon(Icons.settings), onPressed: () {}),
       if (hasNoItems)
         const Spacer(),
