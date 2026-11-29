@@ -106,7 +106,7 @@ class DesktopState extends State<Desktop> {
         debugShowCheckedModeBanner: false,
         wmKey: _wmControllerKey,
         providers: [
-          ListenableProvider<GreeterLockscreenProvider>(
+          ListenableProvider<GreeterProvider>(
             create: (context) {
               final p = GreeterLockscreenProvider(
                 context.read<SessionManagerService>(),
