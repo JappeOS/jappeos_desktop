@@ -96,6 +96,7 @@ class GreeterLockscreenProvider extends GreeterProvider {
       await _sessionManagerService.lockSession(_sessionId);
     } catch (e) {
       debugPrint("Failed to lock session: $e");
+      rethrow;
     } finally {
       _isLocking = false;
       if (!_isDisposed) notifyListeners();
@@ -139,6 +140,7 @@ class GreeterLockscreenProvider extends GreeterProvider {
       await service.unlockSession(_sessionId, password);
     } catch (e) {
       debugPrint("Failed to unlock session: $e");
+      rethrow;
     } finally {
       _isUnlocking = false;
       if (!_isDisposed) notifyListeners();
