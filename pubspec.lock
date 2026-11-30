@@ -388,10 +388,10 @@ packages:
     description:
       path: "."
       ref: dev
-      resolved-ref: "74873fa1d88f48ec75b4fe0d2b9b46a6a6016bdd"
+      resolved-ref: "3a0f974e2c72c777304d39b28a69bfdb48786531"
       url: "https://github.com/JappeOS/jappeos_greeter.git"
     source: git
-    version: "1.0.7"
+    version: "1.0.8"
   jappeos_services:
     dependency: "direct main"
     description:
