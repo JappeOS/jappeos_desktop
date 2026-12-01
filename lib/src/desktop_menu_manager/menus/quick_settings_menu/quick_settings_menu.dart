@@ -310,8 +310,7 @@ class _QuickSettingsPowerButtonState extends State<_QuickSettingsPowerButton> {
   }
 
   bool _canOffer(PowerActionCapability? capability) =>
-      capability == PowerActionCapability.allowed ||
-      capability == PowerActionCapability.authenticationRequired;
+      capability?.shouldShowOptionAsAvailableOrDisabled ?? false;
 
   MenuButton _powerAction(
     String label,
@@ -322,7 +321,7 @@ class _QuickSettingsPowerButtonState extends State<_QuickSettingsPowerButton> {
         capability == PowerActionCapability.authenticationRequired;
     return MenuButton(
       trailing: interactive ? const Icon(Icons.lock_outline) : null,
-      onPressed: (_) async {
+      onPressed: !(capability?.shouldShowOptionAsDisabled ?? true) ? (_) async {
         try {
           await invoke(interactive);
         } catch (error, stack) {
@@ -339,7 +338,7 @@ class _QuickSettingsPowerButtonState extends State<_QuickSettingsPowerButton> {
             ),
           );
         }
-      },
+      } : null,
       child: Text(label),
     );
   }
