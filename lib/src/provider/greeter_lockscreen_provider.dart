@@ -30,7 +30,7 @@ class GreeterLockscreenProvider extends GreeterProvider {
   bool _isInitializing = false;
   bool _isInitialized = false;
   bool _isDisposed = false;
-  StreamSubscription<String>? _sessionLockedSubscription;
+  StreamSubscription<(String, int)>? _sessionLockedSubscription;
   StreamSubscription<String>? _sessionUnlockedSubscription;
   bool _isLocking = false;
   bool get isLoggingOut => _isLocking;
@@ -49,10 +49,22 @@ class GreeterLockscreenProvider extends GreeterProvider {
       await _refreshUsersList(service);
       if (_isDisposed) return;
 
-      _sessionLockedSubscription = _sessionManagerService.sessionLocked().listen((session) {
+      _sessionLockedSubscription = _sessionManagerService.sessionLocked().listen((data) {
+        final (session, request) = data;
         if (session != _sessionId || _isDisposed) return;
+
         _isUnlocked = false;
         notifyListeners();
+
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (_isDisposed || _isUnlocked) return;
+          try {
+            await Future.delayed(Duration.zero);
+            await _sessionManagerService.confirmSessionLocked(_sessionId, request);
+          } catch (e) {
+            debugPrint("Failed to confirm session lock: $e");
+          }
+        });
       });
       _sessionUnlockedSubscription = _sessionManagerService.sessionUnlocked().listen((session) {
         if (session != _sessionId || _isDisposed) return;
