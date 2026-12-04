@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.jappeos.DesktopSettings1
+Exec=/usr/lib/jappeos_desktop_settingsd/jappeos_desktop_settingsd
+SystemdService=jappeos-desktop-settingsd.service

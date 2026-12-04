@@ -1,6 +1,7 @@
 # Maintainer: JappeOS
 
-pkgname=jappeos_desktop
+pkgbase=jappeos_desktop
+pkgname=('jappeos_desktop' 'jappeos_desktop_settingsd')
 pkgver=1.5.7
 _tag=dev-v1.5.7
 _jdwm_branch=main
@@ -8,10 +9,17 @@ _wlroots_tag=0.19.0
 pkgrel=1
 pkgdesc='JappeOS desktop shell built with Flutter and JDWM'
 arch=('x86_64')
-url="https://github.com/JappeOS/$pkgname"
-license=('GPL-3.0-or-later')
-depends=(
-  'fontconfig'
+url="https://github.com/JappeOS/$pkgbase"
+license=('AGPL-3.0-or-later')
+makedepends=(
+  'cmake>=3.31'
+  'ninja'
+  'glib2'
+  'dbus'
+  'clang'
+  'curl'
+  'git'
+  'gtk3'
   'libc++'
   'libc++abi'
   'libdisplay-info'
@@ -20,37 +28,20 @@ depends=(
   'libglvnd'
   'libinput'
   'libliftoff'
-  'libunwind'
+  'libxcb'
   'libxkbcommon'
-  'lcms2'
-  'mesa'
+  'make'
   'pam'
   'pixman'
-  'seatd'
-  'systemd-libs'
-  'wayland'
-  'wlroots0.19'
-  'xcb-util-renderutil'
-  'xcb-util-wm'
-  'xorg-xwayland'
-)
-makedepends=(
-  'clang'
-  'curl'
-  'git'
-  'libc++'
-  'libc++abi'
-  'make'
   'pkgconf'
   'unzip'
+  'wayland'
   'wayland-protocols'
   'wlroots0.19'
 )
-provides=('jappeos-desktop')
-conflicts=('jappeos-desktop')
 options=('strip' '!debug')
 source=(
-  "$pkgname::git+$url.git#tag=$_tag"
+  "$pkgbase::git+$url.git#tag=$_tag"
   "jdwm::git+https://github.com/JappeOS/jdwm.git#branch=$_jdwm_branch"
   "wlroots::git+https://gitlab.freedesktop.org/wlroots/wlroots.git#tag=$_wlroots_tag"
 )
@@ -58,7 +49,7 @@ sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 _appname='jappeos_desktop'
 _pkgroot='usr/lib/jappeos_desktop'
-_srcroot="$pkgname"
+_srcroot="$pkgbase"
 
 _repo_root() {
   if [[ -f "${srcdir}/${_srcroot}/run_build.sh" ]]; then
@@ -166,13 +157,51 @@ prepare() {
 
 build() {
   cd "$(_repo_root)"
+
+  # jappeos_desktop
+
   if [[ -z "${FLUTTER_BIN:-}" && -x /opt/flutter/bin/flutter ]]; then
     export FLUTTER_BIN=/opt/flutter/bin/flutter
   fi
   bash ./run_build.sh arch-native release
+
+  # jappeos_desktop_settingsd
+
+  cmake -S backend -B build/backend -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build/backend
 }
 
-package() {
+package_jappeos_desktop() {
+  depends=(
+    'fontconfig'
+    'libc++'
+    'libc++abi'
+    'libdisplay-info'
+    'libdrm'
+    'libepoxy'
+    'libglvnd'
+    'libinput'
+    'libliftoff'
+    'libunwind'
+    'libxkbcommon'
+    'lcms2'
+    'mesa'
+    'pam'
+    'pixman'
+    'seatd'
+    'systemd-libs'
+    'wayland'
+    'wlroots0.19'
+    'xcb-util-renderutil'
+    'xcb-util-wm'
+    'xorg-xwayland'
+    "jappeos_desktop_settingsd=$pkgver-$pkgrel"
+  )
+  provides=('jappeos-desktop')
+  conflicts=('jappeos-desktop')
+
   cd "$(_repo_root)"
 
   local bundle="build/jappeos/${CARCH}/release/bundle"
@@ -211,5 +240,23 @@ package() {
   fi
 
   install -Dm755 "packaging/arch/jappeos_desktop" "${pkgdir}/usr/bin/${_appname}"
-  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/jappeos_desktop/LICENSE"
+}
+
+package_jappeos_desktop_settingsd() {
+  pkgdesc="Desktop settings backend for JappeOS."
+  depends=(
+    'dbus'
+    'systemd'
+    'pacman'
+    'glib2'
+  )
+  optdepends=(
+    "jappeos_desktop=$pkgver-$pkgrel"
+  )
+
+  cd "$(_repo_root)"
+
+  DESTDIR="$pkgdir" cmake --install build/backend
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/jappeos_desktop_settingsd/LICENSE"
 }
