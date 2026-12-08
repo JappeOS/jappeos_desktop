@@ -14,6 +14,9 @@
 //  You should have received a copy of the GNU Affero General Public License
 //  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import 'dart:io';
+import 'dart:math';
+
 import 'package:flutter/services.dart';
 import 'package:jappeos_desktop_base/jappeos_desktop_base.dart';
 import 'package:jappeos_greeter/jappeos_greeter.dart';
@@ -26,7 +29,6 @@ import 'components/desktop_dock.dart';
 import 'components/desktop_notifications.dart';
 import 'components/desktop_panel_visibility.dart';
 import 'components/desktop_top_bar.dart';
-import 'components/login_screen.dart';
 import 'constants.dart';
 import 'desktop_actions.dart';
 import 'desktop_keybinds.dart';
@@ -58,6 +60,8 @@ class Desktop extends StatefulWidget {
 ///
 /// See [WmController] for more information on the windowing system.
 class DesktopState extends State<Desktop> {
+  static const String kWallpaperPath = "/usr/share/backgrounds/";
+
   static final GlobalKey<WindowManagerState> _wmControllerKey =
       GlobalKey<WindowManagerState>();
   static WindowManagerState? getWmController() => _wmControllerKey.currentState;
@@ -79,6 +83,9 @@ class DesktopState extends State<Desktop> {
     AudioInputOverlay(),
     AudioOutputOverlay(),
   ];
+
+  ImageProvider? _wallpaperImage;
+  String? _lastWallpaperRequest;
 
   @override
   void initState() {
@@ -171,16 +178,7 @@ class DesktopState extends State<Desktop> {
                 }
                 return ContextMenu(
                   items: _buildContextMenuItems(),
-                  child: Container(
-                    width: monitor.bounds.width.toDouble(),
-                    height: monitor.bounds.height.toDouble(),
-                    decoration: const BoxDecoration(
-                      image: DecorationImage(
-                        image: AssetImage(DSKTP_UI_LAYER_BACKGROUND_WALLPAPER_DIR),
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                  ),
+                  child: _buildWallpaper(monitor),
                 );
               },
             );
@@ -205,6 +203,35 @@ class DesktopState extends State<Desktop> {
       radius: 0.9,
       surfaceOpacity: 0.6,
       surfaceBlur: 30,
+    );
+  }
+
+  Widget _buildWallpaper(final MonitorConfig monitor) {
+    return Selector<DesktopSettingsService, String>(
+      selector: (_, p1) => p1.appearanceWallpaper,
+      builder: (context, value, _) {
+        if (_lastWallpaperRequest != value) {
+          final file = value.isEmpty ? _getRandomWallpaperSync() : File(value);
+          _wallpaperImage = file != null && _isSupportedImageFormat(file.path)
+              ? FileImage(file)
+              : AssetImage(DSKTP_UI_LAYER_BACKGROUND_WALLPAPER_FALLBACK) as ImageProvider;
+
+          _lastWallpaperRequest = value;
+        }
+
+        return SizedBox(
+          width: monitor.bounds.width.toDouble(),
+          height: monitor.bounds.height.toDouble(),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              image: DecorationImage(
+                image: _wallpaperImage!,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -260,6 +287,35 @@ class DesktopState extends State<Desktop> {
       registry: _menuRegistry,
       menuController: _menuController,
     );
+  }
+
+  File? _getRandomWallpaperSync() {
+    final dir = Directory(kWallpaperPath);
+
+    if (!dir.existsSync()) {
+      debugPrint("Background directory does not exist: $kWallpaperPath");
+      return null;
+    }
+
+    final imageFiles = dir
+        .listSync(recursive: true)
+        .where((entity) => entity is File && _isSupportedImageFormat(entity.path))
+        .map((entity) => entity as File)
+        .toList();
+
+    if (imageFiles.isEmpty) {
+      debugPrint("No supported wallpaper images found in $kWallpaperPath");
+      return null;
+    }
+
+    final random = Random();
+    return imageFiles[random.nextInt(imageFiles.length)];
+  }
+
+  bool _isSupportedImageFormat(String path) {
+    const supportedExtensions = ['.jpg', '.jpeg', '.png'];
+    final lowerPath = path.toLowerCase();
+    return supportedExtensions.any(lowerPath.endsWith);
   }
 
   /// Light defaultcolor color scheme.
