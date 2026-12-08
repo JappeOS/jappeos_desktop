@@ -377,7 +377,7 @@ class _NotificationContentState extends State<NotificationContent> {
             : null,
         behavior: HitTestBehavior.translucent,
         child: AnimatedSize(
-          duration: const Duration(milliseconds: 300),
+          duration: kDefaultDuration,
           curve: Curves.easeInOut,
           alignment: Alignment.topCenter,
           child: Padding(
