@@ -15,10 +15,13 @@
 //  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:jappeos_services/jappeos_services.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 import 'package:jappeos_greeter/jappeos_greeter.dart';
+
+import '../util/environment_flag.dart';
 
 class GreeterLockscreenProvider extends GreeterProvider {
   final SessionManagerService _sessionManagerService;
@@ -30,6 +33,7 @@ class GreeterLockscreenProvider extends GreeterProvider {
   bool _isInitializing = false;
   bool _isInitialized = false;
   bool _isDisposed = false;
+  final bool _disableLockScreen = environmentFlagEnabled(Platform.environment["JOSDE_DISABLE_LOCK_SCREEN"]);
   StreamSubscription<(String, int)>? _sessionLockedSubscription;
   StreamSubscription<String>? _sessionUnlockedSubscription;
   bool _isLocking = false;
@@ -45,6 +49,13 @@ class GreeterLockscreenProvider extends GreeterProvider {
   Future<void> initialize(AccountManagerService service) async {
     if (_isInitializing || _isInitialized) return;
     _isInitializing = true;
+    if (_disableLockScreen) {
+      _isUnlocked = true;
+      _isInitialized = true;
+      notifyListeners();
+      debugPrint("Lockscreen disabled via environment variable.");
+      return;
+    }
     try {
       await _refreshUsersList(service);
       if (_isDisposed) return;
@@ -93,7 +104,7 @@ class GreeterLockscreenProvider extends GreeterProvider {
 
   /// Locks the current session. Throws on failure.
   Future<void> lock() async {
-    if (!_isInitialized || _isDisposed) {
+    if (!_isInitialized || _isDisposed || _disableLockScreen) {
       throw StateError("GreeterProvider must be initialized before trying to lock session.");
     }
 
@@ -133,7 +144,7 @@ class GreeterLockscreenProvider extends GreeterProvider {
       throw ArgumentError("Provided session manager instance is not the same as the one the provider was constructed with.");
     }
 
-    if (!_isInitialized || _isDisposed) {
+    if (!_isInitialized || _isDisposed || _disableLockScreen) {
       throw StateError("GreeterProvider must be initialized before trying to unlock session.");
     }
 
@@ -160,7 +171,7 @@ class GreeterLockscreenProvider extends GreeterProvider {
   }
 
   Future<void> _refreshUsersList(AccountManagerService service) async {
-    if (_isRefreshingUsersList) return;
+    if (_isRefreshingUsersList || _disableLockScreen) return;
     _isRefreshingUsersList = true;
     try {
       _usersMap.clear();
