@@ -10,7 +10,7 @@ include(FetchContent)
 FetchContent_Declare(
         jappeos_daemon_core
         GIT_REPOSITORY https://github.com/JappeOS/jappeos_daemon_core.git
-        GIT_TAG main-v1.8.0-1
+        GIT_TAG main-v1.8.1-1
 )
 FetchContent_MakeAvailable(jappeos_daemon_core)
 
