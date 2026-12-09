@@ -2,8 +2,8 @@
 
 pkgbase=jappeos_desktop
 pkgname=('jappeos_desktop' 'jappeos_desktop_settingsd')
-pkgver=1.7.5
-_tag=dev-v1.7.5
+pkgver=1.8.0
+_tag=dev-v1.8.0
 _jdwm_branch=main
 _wlroots_tag=0.19.0
 pkgrel=1
