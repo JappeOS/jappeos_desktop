@@ -18,6 +18,8 @@
 
 #include "desktop_settings_service.h"
 
+#include "utils/dbus_utils.h"
+
 namespace JappeStudios::JappeOS::DesktopSettingsd
 {
 
@@ -28,11 +30,22 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         _config(ConfigFile::Open("desktop_settings.toml")),
         _cfgWallpaper(_config.AddEntry("appearance", "wallpaper", std::string()))
     {
-        _iface.RegisterProperty<std::string>(
+        RegisterProperty<std::string>(
             "AppearanceWallpaper",
-            [&] { return _cfgWallpaper.GetAs<std::string>(); },
+            _cfgWallpaper,
             [&](const auto& value) { SetWallpaper(value); }
         );
+    }
+
+    DesktopSettingsService::~DesktopSettingsService()
+    {
+        for (const auto&[key, val] : _subs)
+        {
+            const auto entry = _config.GetEntry(key);
+            if (!entry.has_value())
+                continue;
+            entry.value().get().OnChange.Unsubscribe(val);
+        }
     }
 
     void DesktopSettingsService::SetWallpaper(const std::string& wallpaper) const
