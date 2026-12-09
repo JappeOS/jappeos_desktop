@@ -3,5 +3,6 @@
 <node>
   <interface name="org.jappeos.DesktopSettings1">
     <property name="AppearanceWallpaper" type="s" access="readwrite"/>
+    <property name="AppearanceColorScheme" type="s" access="readwrite"/>
   </interface>
 </node>

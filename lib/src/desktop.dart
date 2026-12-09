@@ -20,7 +20,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:jappeos_desktop_base/jappeos_desktop_base.dart';
 import 'package:jappeos_greeter/jappeos_greeter.dart';
-import 'package:jappeos_services/jappeos_services.dart';
+import 'package:jappeos_services/jappeos_services.dart' hide ColorScheme;
 import 'package:jdwm/jdwm.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';

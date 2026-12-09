@@ -14,9 +14,9 @@
 //  You should have received a copy of the GNU Affero General Public License
 //  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import 'package:jappeos_services/jappeos_services.dart';
 import 'package:provider/provider.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart';
-import 'package:jappeos_desktop_base/jappeos_desktop_base.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' hide ColorScheme;
 
 import '../quick_setting_details_page.dart';
 import '../quick_setting_item.dart';
@@ -42,12 +42,16 @@ class ThemeQuickSetting extends StatelessWidget
 
   @override
   Widget buildDetails(BuildContext context) {
-    final theme = context.watch<ThemeProvider>();
+    final scheme = context.select<DesktopSettingsService, ColorScheme>(
+      (v) => v.appearanceColorScheme,
+    );
     return QuickSettingDetailsPage(
       icon: _icon,
       title: _title,
-      value: _isEnabled(theme),
-      onToggle: (_) => theme.toggleTheme(),
+      value: _isEnabled(scheme),
+      onToggle: (_) async => await _toggleTheme(
+        context.read<DesktopSettingsService>(),
+      ),
       child: Text("Coming soon!"),
     );
   }
@@ -57,15 +61,19 @@ class ThemeQuickSetting extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.watch<ThemeProvider>();
+    final scheme = context.select<DesktopSettingsService, ColorScheme>(
+      (v) => v.appearanceColorScheme,
+    );
     final item = QuickSettingChipItem(
       id: id,
       title: _title,
       icon: _icon,
-      isEnabled: _isEnabled(theme),
-      subtitle: _isEnabled(theme) ? 'Dark' : 'Light',
+      isEnabled: _isEnabled(scheme),
+      subtitle: _isEnabled(scheme) ? 'Dark' : 'Light',
       hasDetails: hasDetails,
-      onToggle: () => theme.toggleTheme(),
+      onToggle: () async => await _toggleTheme(
+        context.read<DesktopSettingsService>(),
+      ),
       onOpenDetails: () => QuickSettingsDetailsController.of(context).open(this),
     );
 
@@ -75,5 +83,16 @@ class ThemeQuickSetting extends StatelessWidget
   String get _title => "Theme";
   IconData get _icon => Icons.brightness_6;
 
-  bool _isEnabled(ThemeProvider p) => p.isDark;
+  bool _isEnabled(ColorScheme p) => p == ColorScheme.dark;
+
+  Future<void> _toggleTheme(DesktopSettingsService s) async {
+    final scheme = s.appearanceColorScheme == ColorScheme.light
+        ? ColorScheme.dark
+        : ColorScheme.light;
+    try {
+      await s.setAppearanceColorScheme(scheme);
+    } catch (e) {
+      debugPrint("Failed to set color scheme: $e");
+    }
+  }
 }

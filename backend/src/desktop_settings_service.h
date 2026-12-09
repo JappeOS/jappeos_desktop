@@ -27,6 +27,13 @@ using namespace JappeStudios::JappeOS::DaemonCore::Config;
 
 namespace JappeStudios::JappeOS::DesktopSettingsd
 {
+    class ColorScheme
+    {
+    public:
+        static constexpr std::string LIGHT = "light";
+        static constexpr std::string DARK = "dark";
+    };
+
     class DesktopSettingsService : public DaemonCore::DaemonClass
     {
     public:
@@ -41,8 +48,11 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         std::map<std::string, std::size_t> _subs;
 
         ConfigEntry& _cfgWallpaper;
+        ConfigEntry& _cfgColorScheme;
+        ConfigEntry& _cfgColorSchemeAccent;
 
         void SetWallpaper(const std::string& wallpaper) const;
+        void SetColorScheme(const std::string& colorScheme) const;
 
         template<typename T, typename Setter = std::nullptr_t>
         void RegisterProperty(std::string name, ConfigEntry& entry, Setter setter = nullptr)

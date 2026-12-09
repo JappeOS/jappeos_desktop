@@ -28,12 +28,19 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         _object(_conn, DaemonCore::Daemon::GetBaseObject()),
         _iface(_object.CreateInterface(DaemonCore::Daemon::GetBaseInterface())),
         _config(ConfigFile::Open("desktop_settings.toml")),
-        _cfgWallpaper(_config.AddEntry("appearance", "wallpaper", std::string()))
+        _cfgWallpaper(_config.AddEntry("appearance", "wallpaper", std::string())),
+        _cfgColorScheme(_config.AddEntry("appearance", "color_scheme", ColorScheme::LIGHT)),
+        _cfgColorSchemeAccent(_config.AddEntry("appearance", "color_scheme_accent", std::string()))
     {
         RegisterProperty<std::string>(
             "AppearanceWallpaper",
             _cfgWallpaper,
             [&](const auto& value) { SetWallpaper(value); }
+        );
+        RegisterProperty<std::string>(
+            "AppearanceColorScheme",
+            _cfgColorScheme,
+            [&](const auto& value) { SetColorScheme(value); }
         );
     }
 
@@ -57,6 +64,17 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
             );
 
         _cfgWallpaper.Set(wallpaper);
+    }
+
+    void DesktopSettingsService::SetColorScheme(const std::string& colorScheme) const
+    {
+        if (colorScheme != ColorScheme::LIGHT && colorScheme != ColorScheme::DARK)
+            throw DBusException(
+                DBUS_ERROR_FILE_NOT_FOUND,
+                "Cannot set color scheme: scheme is invalid."
+            );
+
+        _cfgColorScheme.Set(colorScheme);
     }
 
 }
