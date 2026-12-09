@@ -50,7 +50,7 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
             _iface.RegisterProperty<T>(name, [&] { return entry.GetAs<T>(); }, setter);
             _subs.emplace(
                 entry.GetKey(),
-                entry.OnChange.Subscribe([&](const auto& _)
+                entry.OnChange.Subscribe([this, name, &entry](const auto& _)
                 {
                     // Don't use TomlValue returned from the event. Instead, use the same central source as
                     // the getter.
