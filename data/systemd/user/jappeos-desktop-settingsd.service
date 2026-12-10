@@ -1,12 +1,12 @@
 [Unit]
 Description=JappeOS Desktop Settings Daemon
-PartOf=graphical-session.target
+PartOf=graphical-session-pre.target
+After=graphical-session-pre.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Service]
-Type=dbus
-BusName=org.jappeos.DesktopSettings1
+Type=simple
 ExecStart=/usr/lib/jappeos_desktop_settingsd/jappeos_desktop_settingsd
 
 Restart=on-failure
@@ -14,3 +14,6 @@ RestartSec=2s
 
 StandardOutput=journal
 StandardError=journal
+
+[Install]
+WantedBy=graphical-session-pre.target

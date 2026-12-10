@@ -379,7 +379,7 @@ packages:
     description:
       path: "."
       ref: main
-      resolved-ref: "776a6290a10182da629a273a07d695bb5a09fcc8"
+      resolved-ref: "5345c6047de4a053124c2f6344ef81c22dfc91e0"
       url: "https://github.com/JappeOS/jappeos_desktop_base.git"
     source: git
     version: "1.0.0+1"
