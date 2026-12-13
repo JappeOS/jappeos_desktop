@@ -11,9 +11,11 @@ class DesktopPanelVisibility extends StatefulWidget {
   const DesktopPanelVisibility({
     super.key,
     required this.menuController,
+    required this.monitorId,
     required this.child,
   });
 
+  final String monitorId;
   final DesktopMenuController menuController;
   final Widget child;
 
@@ -37,9 +39,9 @@ class _DesktopPanelVisibilityState extends State<DesktopPanelVisibility> {
     super.didChangeDependencies();
     final manager = WindowManager.of(context);
     if (!identical(manager, _manager)) {
-      _manager?.removeWindowStateListener(_refresh);
+      _manager?.focusedFullscreenMonitor.removeListener(_refresh);
       _manager = manager;
-      _manager?.addWindowStateListener(_refresh);
+      _manager?.focusedFullscreenMonitor.addListener(_refresh);
     }
     _hidden = _shouldHide;
   }
@@ -56,11 +58,7 @@ class _DesktopPanelVisibilityState extends State<DesktopPanelVisibility> {
 
   bool get _shouldHide =>
       widget.menuController.currentMenu == null &&
-      (_manager?.getManagedWindowsByFocus().any(
-                (window) =>
-                    window.focused && window.visible && window.fullscreen,
-              ) ??
-          false);
+      _manager?.focusedFullscreenMonitor.value == widget.monitorId;
 
   void _refresh() {
     if (!mounted || _hidden == _shouldHide) return;
@@ -80,7 +78,7 @@ class _DesktopPanelVisibilityState extends State<DesktopPanelVisibility> {
 
   @override
   void dispose() {
-    _manager?.removeWindowStateListener(_refresh);
+    _manager?.focusedFullscreenMonitor.removeListener(_refresh);
     widget.menuController.removeListener(_refresh);
     super.dispose();
   }

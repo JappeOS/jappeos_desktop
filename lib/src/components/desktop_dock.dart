@@ -1,4 +1,3 @@
-
 //  JappeOS-Desktop, The desktop environment for JappeOS.
 //  Copyright (C) 2026  The JappeOS team.
 //
@@ -18,6 +17,8 @@
 // ignore_for_file: library_private_types_in_public_api
 
 import 'dart:async';
+
+import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:jdwm/jdwm.dart';
 import 'package:provider/provider.dart';
@@ -61,8 +62,11 @@ class _DesktopDockState extends State<DesktopDock> {
   DesktopEntryProvider? _desktopEntries;
   WindowEntry? _focusedWindow;
   Rect? _dockRect;
-  List<DockEntry> _entries = const <DockEntry>[];
-  String _entrySignature = '';
+  final _unsubscribe = <int, VoidCallback>{};
+  final _applications = <int, ResolvedApplication>{};
+  final _groups = <String, ValueNotifier<DockEntry>>{};
+  var _members = <String, List<int>>{};
+  List<String> _order = const [];
   Timer? _unhideDebounceTimer;
 
   @override
@@ -75,12 +79,16 @@ class _DesktopDockState extends State<DesktopDock> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final entries = context.read<DesktopEntryProvider>();
-    if (!identical(entries, _desktopEntries)) {
-      _desktopEntries?.removeListener(_onWindowManagerStateChanged);
+    final changedCatalog = !identical(entries, _desktopEntries);
+    if (changedCatalog) {
+      _desktopEntries?.removeListener(_refreshCatalog);
       _desktopEntries = entries;
-      entries.addListener(_onWindowManagerStateChanged);
+      entries.addListener(_refreshCatalog);
     }
     _bindWindowManager();
+    if (changedCatalog) {
+      _refreshCatalog();
+    }
   }
 
   @override
@@ -93,10 +101,13 @@ class _DesktopDockState extends State<DesktopDock> {
 
   @override
   void dispose() {
-    _desktopEntries?.removeListener(_onWindowManagerStateChanged);
+    _desktopEntries?.removeListener(_refreshCatalog);
     _unhideDebounceTimer?.cancel();
-    _observedWm?.removeWindowStateListener(_onWindowManagerStateChanged);
-    _setFocusedWindow(null);
+    _unbind();
+    for (final group in _groups.values) {
+      group.dispose();
+    }
+    _focusedWindow?.removeGeometryListener(_onFocusedWindowUpdated);
     super.dispose();
   }
 
@@ -112,121 +123,127 @@ class _DesktopDockState extends State<DesktopDock> {
     if (identical(_observedWm, wm)) {
       return;
     }
-    _observedWm?.removeWindowStateListener(_onWindowManagerStateChanged);
+    _unbind();
     _observedWm = wm;
-    _observedWm?.addWindowStateListener(_onWindowManagerStateChanged);
-    _onWindowManagerStateChanged();
+    wm.managedWindowIds.addListener(_syncMembership);
+    wm.activeWindowId.addListener(_syncFocus);
+    _syncMembership();
   }
 
-  void _onWindowManagerStateChanged() {
+  void _unbind() {
+    _observedWm?.managedWindowIds.removeListener(_syncMembership);
+    _observedWm?.activeWindowId.removeListener(_syncFocus);
+    for (final detach in _unsubscribe.values) {
+      detach();
+    }
+    _unsubscribe.clear();
+    _applications.clear();
+    _members.clear();
+  }
+
+  void _syncMembership() {
+    final wm = _observedWm!;
+    final ids = wm.managedWindowIds.value.toSet();
+    _desktopEntries!.icons.retainWindows(ids);
+    for (final id in _unsubscribe.keys.toSet().difference(ids)) {
+      _unsubscribe.remove(id)!();
+      _applications.remove(id);
+    }
+    for (final id in ids.difference(_unsubscribe.keys.toSet())) {
+      final summary = wm.managedWindowInfo(id)!;
+      void changed() {
+        final previous = _applications[id]?.groupId;
+        final next = _desktopEntries!.resolver.forWindow(summary.value);
+        _applications[id] = next;
+        if (previous == next.groupId) {
+          _updateGroup(next.groupId);
+        } else {
+          _syncGroups(changedId: id);
+        }
+      }
+
+      summary.addListener(changed);
+      _unsubscribe[id] = () => summary.removeListener(changed);
+      _applications[id] = _desktopEntries!.resolver.forWindow(summary.value);
+    }
+    _syncGroups();
+    _syncFocus();
+  }
+
+  void _refreshCatalog() {
     final wm = _observedWm;
-    if (!mounted || wm == null) {
-      return;
-    }
+    if (wm == null) return;
 
-    final resolver = _desktopEntries?.resolver;
-    if (resolver == null) return;
+    for (final id in wm.managedWindowIds.value) {
+      _applications[id] =
+          _desktopEntries!.resolver.forWindow(wm.managedWindowInfo(id)!.value);
+    }
+    _syncGroups(refreshAll: true);
+  }
 
-    final windows = wm.getManagedWindowsByFocus();
-    _desktopEntries!.icons.retainWindows(windows.map((w) => w.viewId).toSet());
-    final grouped = <String, List<ManagedWindowInfo>>{};
-   
-    for (final window in windows) {
-      final key = resolver.forWindow(window).groupId;
-      grouped.putIfAbsent(key, () => <ManagedWindowInfo>[]).add(window);
-    }
+  void _syncFocus() {
+    final wm = _observedWm!;
+    final ids = wm.managedWindowIds.value;
+    final active = wm.activeWindowId.value;
+    final candidate = ids.isEmpty ? null : wm.clientWindow(ids.last);
+    final focused = active == null ? null : wm.windowById(active);
+    _setFocusedWindow(focused?.backendViewId == null ? candidate : focused);
+  }
 
-    final entries = <DockEntry>[];
-    final signatureParts = <String>[];
-    for (final group in grouped.values) {
-      if (group.isEmpty) {
-        continue;
-      }
-      final focused = group.any((window) => window.focused);
-      final representative =
-          focused ? group.firstWhere((window) => window.focused) : group.last;
-      final application = resolver.forWindow(representative);
-      final itemId = application.groupId;
-      final state = focused
-          ? DesktopApplicationItemState.focused
-          : DesktopApplicationItemState.open;
-      entries.add(
-        DockEntry.application(
-          item: itemId,
-          application: application,
-          state: state,
-          onPressed: () {
-            int? currentFocusedViewId;
-            for (final window in group) {
-              if (window.focused) {
-                currentFocusedViewId = window.viewId;
-                break;
-              }
-            }
-            final target = group.firstWhere(
-              (window) => window.viewId != currentFocusedViewId,
-              orElse: () => group.first,
-            );
-            _focusBackendWindow(target.viewId);
-          },
-          onQuit: () {
-            // TODO: Implement quitting the app, e.g., by sending a close request to all windows in the group.
-          },
-        ),
-      );
-      signatureParts.add(
-        "${itemId.toLowerCase()}|${state.name}|${group.map((w) => "${w.viewId}:${w.focused}").join(",")}|${representative.viewId}|${representative.metadata.revision}|${application.desktopId}|${application.title}|${_desktopEntries!.icons.generation}",
-      );
+  void _syncGroups({int? changedId, bool refreshAll = false}) {
+    final before = _members;
+    _members = {};
+    for (final id in _observedWm!.managedWindowIds.value) {
+      _members.putIfAbsent(_applications[id]!.groupId, () => []).add(id);
     }
-
-    WindowEntry? focusedWindow;
-    int? lastViewId;
-    if (windows.isNotEmpty) {
-      lastViewId = windows.last.viewId;
-    }
-    for (final info in windows) {
-      if (!info.focused) {
-        continue;
-      }
-      for (final window in wm.getAllWindows()) {
-        if (window.backendViewId == info.viewId) {
-          focusedWindow = window;
-          break;
-        }
-      }
-      break;
-    }
-    if (focusedWindow == null && lastViewId != null) {
-      for (final window in wm.getAllWindows()) {
-        if (window.backendViewId == lastViewId) {
-          focusedWindow = window;
-          break;
-        }
+    final order = _members.keys.toList();
+    for (final key in order) {
+      if (refreshAll ||
+          !listEquals(before[key], _members[key]) ||
+          (changedId != null && _applications[changedId]?.groupId == key)) {
+        _updateGroup(key);
       }
     }
-    _setFocusedWindow(focusedWindow);
-
-    final nextSignature = signatureParts.join(";");
-    if (nextSignature != _entrySignature) {
-      setState(() {
-        _entries = entries;
-        _entrySignature = nextSignature;
-      });
-      if (_showDock) {
-        _scheduleDockRectRefresh();
-      }
+    for (final key in _groups.keys.toSet().difference(order.toSet())) {
+      _groups.remove(key)!.dispose();
     }
-    _recomputeFocusedWindowIntersection();
-    _scheduleIntersectionRecompute();
+    if (!listEquals(order, _order)) {
+      setState(() => _order = order);
+      _scheduleDockRectRefresh();
+    }
+  }
+
+  void _updateGroup(String groupId) {
+    final group = [for (final id in _members[groupId]!) _applications[id]!];
+    final focused = group.where((app) => app.window!.focused).firstOrNull;
+    final application = focused ?? group.last;
+    final item = DockEntry.application(
+      item: groupId,
+      application: application,
+      state: focused == null
+          ? DesktopApplicationItemState.open
+          : DesktopApplicationItemState.focused,
+      onPressed: () {
+        final target = group.firstWhere((app) => !app.window!.focused,
+            orElse: () => group.first);
+        _focusBackendWindow(target.window!.viewId);
+      },
+    );
+    final notifier = _groups[groupId];
+    if (notifier == null) {
+      _groups[groupId] = ValueNotifier(item);
+    } else {
+      notifier.value = item;
+    }
   }
 
   void _setFocusedWindow(WindowEntry? window) {
     if (identical(_focusedWindow, window)) {
       return;
     }
-    _focusedWindow?.removeListener(_onFocusedWindowUpdated);
+    _focusedWindow?.removeGeometryListener(_onFocusedWindowUpdated);
     _focusedWindow = window;
-    _focusedWindow?.addListener(_onFocusedWindowUpdated);
+    _focusedWindow?.addGeometryListener(_onFocusedWindowUpdated);
     _recomputeFocusedWindowIntersection();
   }
 
@@ -375,13 +392,7 @@ class _DesktopDockState extends State<DesktopDock> {
     if (wm == null) {
       return;
     }
-    WindowEntry? target;
-    for (final window in wm.getAllWindows()) {
-      if (window.backendViewId == viewId) {
-        target = window;
-        break;
-      }
-    }
+    final target = wm.clientWindow(viewId);
     if (target != null) {
       wm.activateWindow(target);
     }
@@ -407,41 +418,31 @@ class _DesktopDockState extends State<DesktopDock> {
               .createMenu(),
         ),
       ),
-      ..._entries.map((entry) {
-        /*if (entry.custom != null) {
-          return DesktopApplicationItem.custom(
-            key: ValueKey<String>(
-              "dock-custom-${entry.item ?? entry.hashCode}",
-            ),
-            sizeFactor: 0.75,
-            borderRadius: itemRad,
-            itemState: entry.state,
-            onPressed: entry.onPressed,
-            child: entry.custom!,
-          );
-        }*/
-        if (entry.item != null) {
-          return DesktopApplicationContextMenu(
-            key: ValueKey<String>("dock-app-${entry.item!}"),
-            entryId: entry.application?.desktopId ?? entry.item!,
-            onOpenDetails: () {
-              // TODO
-            },
-            onQuit: () {
-              // TODO
-            },
-            child: DesktopApplicationItem.icon(
-              sizeFactor: 0.75,
-              borderRadius: itemRad,
-              entry: entry.item!,
-              application: entry.application,
-              itemState: entry.state,
-              onPressed: entry.onPressed,
-            ),
-          );
-        }
-        return const SizedBox.shrink();
-      }),
+      for (final groupId in _order)
+        ValueListenableBuilder<DockEntry>(
+          key: ValueKey(groupId),
+          valueListenable: _groups[groupId]!,
+          builder: (_, entry, __) {
+            return DesktopApplicationContextMenu(
+              key: ValueKey<String>("dock-app-${entry.item!}"),
+              entryId: entry.application?.desktopId ?? entry.item!,
+              onOpenDetails: () {
+                // TODO
+              },
+              onQuit: () {
+                // TODO
+              },
+              child: DesktopApplicationItem.icon(
+                sizeFactor: 0.75,
+                borderRadius: itemRad,
+                entry: entry.item!,
+                application: entry.application,
+                itemState: entry.state,
+                onPressed: entry.onPressed,
+              ),
+            );
+          },
+        ),
     ];
     return Align(
       alignment: Alignment.bottomCenter,

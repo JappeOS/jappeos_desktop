@@ -103,7 +103,7 @@ class ApplicationResolver {
       fallback: window.title.isNotEmpty ? window.title : identity,
       groupId: identity.isEmpty
           ? 'window:${window.viewId}'
-          : '${window.protocol}:$identity',
+          : '${window.protocol.name}:$identity',
     );
   }
 

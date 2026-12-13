@@ -35,23 +35,31 @@ void main() {
         textDirection: TextDirection.ltr,
         child: WindowManager(
           key: managerKey,
-          monitorOverlayBuilder: (_, __) => DesktopPanelVisibility(
+          monitors: const [
+            MonitorConfig(id: 'main', bounds: Rect.fromLTWH(0, 0, 800, 600)),
+            MonitorConfig(id: 'other', bounds: Rect.fromLTWH(800, 0, 800, 600)),
+          ],
+          monitorOverlayBuilder: (_, monitor) => DesktopPanelVisibility(
+            monitorId: monitor.id,
             menuController: menu,
-            child: Stack(children: [
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                height: 20,
-                child: MouseRegion(
-                    key: panelKey,
-                    onEnter: (_) => enters++,
-                    child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => clicks++,
-                        child: const SizedBox.expand())),
-              )
-            ]),
+            key: ValueKey(monitor.id),
+            child: monitor.id == 'other'
+                ? const SizedBox.expand()
+                : Stack(children: [
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: 20,
+                      child: MouseRegion(
+                          key: panelKey,
+                          onEnter: (_) => enters++,
+                          child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => clicks++,
+                              child: const SizedBox.expand())),
+                    )
+                  ]),
           ),
         ),
       ),
@@ -73,10 +81,10 @@ void main() {
       await tester.pump();
     }
 
-    bool hidden() => tester
+    bool hidden([String id = 'main']) => tester
         .widget<Offstage>(find
             .descendant(
-                of: find.byType(DesktopPanelVisibility),
+                of: find.byKey(ValueKey(id)),
                 matching: find.byType(Offstage),
                 skipOffstage: false)
             .first)
@@ -88,6 +96,14 @@ void main() {
     await event('set_toplevel_state', 1,
         {'visible': true, 'maximized': false, 'fullscreen': true});
     expect(hidden(), isTrue);
+    expect(hidden('other'), isFalse);
+    final client = managerKey.currentState!.clientWindow(1)!;
+    client.monitorId = 'other';
+    await tester.pump();
+    expect(hidden(), isFalse);
+    expect(hidden('other'), isTrue);
+    client.monitorId = 'main';
+    await tester.pump();
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(400, 300));
     await mouse.moveTo(const Offset(400, 599));
