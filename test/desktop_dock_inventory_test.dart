@@ -48,10 +48,30 @@ class _Gpu extends Fake with ChangeNotifier implements GpuInfoProvider {
 }
 
 void main() {
-  test('saved pin order survives reload and retains unavailable pins', () {
+  late File file;
+  setUp(() {
     final temp = Directory.systemTemp.createTempSync('dock_pins_test');
     addTearDown(() => temp.deleteSync(recursive: true));
-    final file = File('${temp.path}/pins.json');
+    file = File('${temp.path}/pins.json');
+  });
+
+  test('first run loads default pins and unpinning all persists across reload',
+      () {
+    final pins = DockProvider(file);
+    expect(pins.ids, [
+      'org.jappeos.jappeos_terminal',
+      'org.jappeos.jappeos_software_center',
+      'org.jappeos.jappeos_settings',
+      'chromium',
+    ]);
+    for (final id in pins.ids) {
+      pins.unpin(id);
+    }
+    expect(DockProvider(file).ids, isEmpty);
+  });
+
+  test('saved pin order survives reload and retains unavailable pins', () {
+    file.writeAsStringSync('[]');
     final pins = DockProvider(file)
       ..pin('editor.desktop')
       ..pin('missing.desktop')
@@ -72,9 +92,7 @@ void main() {
     final catalog = _Catalog();
     final dock = DesktopDock(
         registry: DesktopMenuRegistry(), menuController: menu, autoHide: false);
-    final temp = Directory.systemTemp.createTempSync('dock_pins_test');
-    addTearDown(() => temp.deleteSync(recursive: true));
-    final file = File('${temp.path}/pins.json');
+    file.writeAsStringSync('[]');
     final pins = DockProvider(file);
     await tester.pumpWidget(MultiProvider(
       providers: [

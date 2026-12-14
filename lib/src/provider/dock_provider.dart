@@ -24,6 +24,13 @@ import '../util/filesystem_utils.dart';
 
 /// Provides pinned ordered dock items.
 class DockProvider extends ChangeNotifier {
+  static const List<String> _kDefaultPinnedIds = [
+    "org.jappeos.jappeos_terminal",
+    "org.jappeos.jappeos_software_center",
+    "org.jappeos.jappeos_settings",
+    "chromium"
+  ];
+
   final File _file;
   List<String> _ids = const [];
   List<String> get ids => _ids;
@@ -39,6 +46,8 @@ class DockProvider extends ChangeNotifier {
         if (data is List) {
           _ids = List.unmodifiable(data.whereType<String>().toSet());
         }
+      } else {
+        _ids = _kDefaultPinnedIds;
       }
     } on FormatException catch (error) {
       debugPrint('Invalid dock pins: $error');
