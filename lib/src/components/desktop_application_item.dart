@@ -34,6 +34,7 @@ enum DesktopApplicationItemState {
 /// A basic widget that has the logo of an app and also the name below.
 class DesktopApplicationItem extends StatefulWidget {
   final bool custom;
+  final String? customTitle;
   final Widget? customChild;
   final String? entry;
   final ResolvedApplication? application;
@@ -47,6 +48,7 @@ class DesktopApplicationItem extends StatefulWidget {
   const DesktopApplicationItem._({
     super.key,
     this.custom = false,
+    this.customTitle,
     this.customChild,
     this.entry,
     this.application,
@@ -104,6 +106,7 @@ class DesktopApplicationItem extends StatefulWidget {
 
   factory DesktopApplicationItem.custom({
     Key? key,
+    String? title,
     required Widget child,
     DesktopApplicationItemState itemState = DesktopApplicationItemState.none,
     double sizeFactor = 1,
@@ -114,6 +117,7 @@ class DesktopApplicationItem extends StatefulWidget {
     return DesktopApplicationItem._(
       key: key,
       custom: true,
+      customTitle: title,
       customChild: child,
       showTitle: false,
       itemState: itemState,
@@ -149,6 +153,7 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
     if (widget.custom) {
       return _buildBase(
         iconSize: iconSize,
+        title: widget.customTitle ?? "Unknown",
         onTap: widget.onPressed,
         onSecondaryTap: widget.onPressedSecondary,
         child: widget.customChild,
@@ -318,6 +323,8 @@ class DesktopApplicationContextMenu extends StatefulWidget {
   final Widget child;
   final void Function()? onQuit;
   final void Function()? onOpenDetails;
+  final void Function()? onPinToDock;
+  final void Function()? onUnpinFromDock;
   /// Gets called after an action is performed, such as launching the
   /// application, opening details, or quitting. This can be used to close
   /// the application launcher, for example.
@@ -330,6 +337,8 @@ class DesktopApplicationContextMenu extends StatefulWidget {
     required this.child,
     this.onQuit,
     this.onOpenDetails,
+    this.onPinToDock,
+    this.onUnpinFromDock,
     this.onActionPerformed,
   }) : assert((entryId != null) ^ (desktopEntry != null),
           "Either entryId or desktopEntry must be provided.");
@@ -340,6 +349,8 @@ class DesktopApplicationContextMenu extends StatefulWidget {
     required Widget child,
     void Function()? onQuit,
     void Function()? onOpenDetails,
+    void Function()? onPinToDock,
+    void Function()? onUnpinFromDock,
     void Function()? onActionPerformed,
   }) {
     return DesktopApplicationContextMenu(
@@ -347,6 +358,8 @@ class DesktopApplicationContextMenu extends StatefulWidget {
       desktopEntry: entry,
       onQuit: onQuit,
       onOpenDetails: onOpenDetails,
+      onPinToDock: onPinToDock,
+      onUnpinFromDock: onUnpinFromDock,
       onActionPerformed: onActionPerformed,
       child: child,
     );
@@ -391,43 +404,57 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
       _handleEntry(_entry);
     }
 
-    if (_entry == null) {
+    final entry = _entry;
+    final hasWindowActions = widget.onOpenDetails != null || widget.onQuit != null;
+    final hasDockActions = widget.onPinToDock != null || widget.onUnpinFromDock != null;
+    if (entry == null && !hasWindowActions && !hasDockActions) {
       return widget.child;
     }
 
-    final gpuInfo = context.watch<GpuInfoProvider>();
+    final gpuInfo = entry == null ? null : context.watch<GpuInfoProvider>();
     return ContextMenu(
       items: [
-        MenuButton(
-          onPressed: (_) => _wrapActionCallback(() => _launch(_entry!)),
-          child: Text("Launch"),
-        ),
+        if (entry != null)
+          MenuButton(
+            onPressed: (_) => _wrapActionCallback(() => _launch(entry)),
+            child: Text("Launch"),
+          ),
         ..._actionItems,
-        if (gpuInfo.hasDiscreteGpu) ... [
+        if (entry != null && gpuInfo != null && gpuInfo.hasDiscreteGpu) ...[
           const MenuDivider(),
           MenuCheckbox(
-            value: gpuInfo.getUsesDiscreteGpu(_entry!),
+            value: gpuInfo.getUsesDiscreteGpu(entry),
             onChanged: (_, value) {
-              setState(() => gpuInfo.setUsesDiscreteGpu(_entry!, value));
+              setState(() => gpuInfo.setUsesDiscreteGpu(entry, value));
             },
             autoClose: false,
             child: const Text('Use Discrete GPU'),
           ),
         ],
-        if (widget.onOpenDetails != null || widget.onQuit != null)
+        if (entry != null && hasDockActions)
           const MenuDivider(),
-        if (widget.onOpenDetails != null) ... [
+        if (widget.onPinToDock != null)
+          MenuButton(
+            onPressed: (_) => _wrapActionCallback(() => widget.onPinToDock!()),
+            child: Text('Pin to Dock'),
+          ),
+        if (widget.onUnpinFromDock != null)
+          MenuButton(
+            onPressed: (_) => _wrapActionCallback(() => widget.onUnpinFromDock!()),
+            child: Text('Unpin from Dock'),
+          ),
+        if (entry != null && hasWindowActions)
+          const MenuDivider(),
+        if (widget.onOpenDetails != null)
           MenuButton(
             onPressed: (_) => _wrapActionCallback(() => widget.onOpenDetails!()),
             child: Text('Open Details'),
           ),
-        ],
-        if (widget.onQuit != null) ... [
+        if (widget.onQuit != null)
           MenuButton(
             onPressed: (_) => _wrapActionCallback(() => widget.onQuit!()),
             child: Text('Quit'),
           ),
-        ],
       ],
       child: widget.child,
     );
