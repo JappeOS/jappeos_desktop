@@ -46,6 +46,7 @@ import 'lifecycle_handler.dart';
 import 'provider/greeter_lockscreen_provider.dart';
 import 'provider/desktop_entry_provider.dart';
 import 'provider/gpu_info_provider.dart';
+import 'provider/dock_provider.dart';
 
 /// The stateful widget for the base desktop UI.
 class Desktop extends StatefulWidget {
@@ -125,6 +126,7 @@ class DesktopState extends State<Desktop> {
             },
             lazy: false,
           ),
+          ChangeNotifierProvider(create: (_) => DockProvider.forUser()),
           ListenableProvider<DesktopEntryProvider>(
             create: (_) => DesktopEntryProvider(),
             lazy: false,

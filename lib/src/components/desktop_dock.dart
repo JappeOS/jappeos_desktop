@@ -22,12 +22,13 @@ import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:jdwm/jdwm.dart';
 import 'package:provider/provider.dart';
-import 'package:jappeos_desktop/src/desktop_menu_manager/menus/launcher_menu.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
 import '../desktop_menu_manager/desktop_menu_controller.dart';
 import '../desktop_menu_manager/desktop_menu_registry.dart';
+import '../desktop_menu_manager/menus/launcher_menu.dart';
 import '../provider/desktop_entry_provider.dart';
+import '../provider/dock_provider.dart';
 import '../provider/application_resolver.dart';
 import 'desktop_application_item.dart';
 import 'desktop_container.dart';
@@ -50,8 +51,9 @@ class DesktopDock extends StatefulWidget {
 }
 
 class _DesktopDockState extends State<DesktopDock> {
-  static const _kAnimDuration = Duration(milliseconds: 150);
+  static const _kAnimDuration = kDefaultDuration;
   static const _kUnhideDebounce = Duration(milliseconds: 120);
+
   final GlobalKey _dockShownKey = GlobalKey();
   bool _showDock = true;
   bool _hoveringDock = false;
@@ -60,13 +62,16 @@ class _DesktopDockState extends State<DesktopDock> {
   bool _intersectionRecomputeScheduled = false;
   WindowManagerState? _observedWm;
   DesktopEntryProvider? _desktopEntries;
+  late DockProvider _pins;
+  List<String>? _pinIds;
+  final _pinnedApps = <String, ResolvedApplication>{};
   WindowEntry? _focusedWindow;
   Rect? _dockRect;
   final _unsubscribe = <int, VoidCallback>{};
   final _applications = <int, ResolvedApplication>{};
   final _groups = <String, ValueNotifier<DockEntry>>{};
   var _members = <String, List<int>>{};
-  List<String> _order = const [];
+  List<SortableData<String>> _order = [];
   Timer? _unhideDebounceTimer;
 
   @override
@@ -80,15 +85,27 @@ class _DesktopDockState extends State<DesktopDock> {
     super.didChangeDependencies();
     final entries = context.read<DesktopEntryProvider>();
     final changedCatalog = !identical(entries, _desktopEntries);
+
     if (changedCatalog) {
       _desktopEntries?.removeListener(_refreshCatalog);
       _desktopEntries = entries;
       entries.addListener(_refreshCatalog);
     }
-    _bindWindowManager();
+
+    _pins = context.watch<DockProvider>();
+    final pinsChanged = !identical(_pins.ids, _pinIds);
+    _pinIds = _pins.ids;
+
     if (changedCatalog) {
       _refreshCatalog();
+    } else if (pinsChanged) {
+      _resolvePins();
+      if (_observedWm != null) {
+        _syncGroups(refreshAll: true);
+      }
     }
+
+    _bindWindowManager();
   }
 
   @override
@@ -170,7 +187,17 @@ class _DesktopDockState extends State<DesktopDock> {
     _syncFocus();
   }
 
+  void _resolvePins() {
+    _pinnedApps.clear();
+    for (final id in _pins.ids) {
+      final app = _desktopEntries!.resolver.forEntry(id);
+      if (app.desktopId == id) _pinnedApps[app.groupId] = app;
+    }
+  }
+
   void _refreshCatalog() {
+    _resolvePins();
+
     final wm = _observedWm;
     if (wm == null) return;
 
@@ -178,6 +205,7 @@ class _DesktopDockState extends State<DesktopDock> {
       _applications[id] =
           _desktopEntries!.resolver.forWindow(wm.managedWindowInfo(id)!.value);
     }
+
     _syncGroups(refreshAll: true);
   }
 
@@ -192,43 +220,125 @@ class _DesktopDockState extends State<DesktopDock> {
 
   void _syncGroups({int? changedId, bool refreshAll = false}) {
     final before = _members;
-    _members = {};
+
+    _members = {for (final key in _pinnedApps.keys) key: []};
     for (final id in _observedWm!.managedWindowIds.value) {
       _members.putIfAbsent(_applications[id]!.groupId, () => []).add(id);
     }
-    final order = _members.keys.toList();
-    for (final key in order) {
+
+    // A window can gain an application ID after mapping. Keep its slot when
+    // its old group disappears, giving existing groups priority on a merge.
+    final remaining = _members.keys.toSet();
+    final order = <SortableData<String>>[];
+    for (final item in _order) {
+      if (_members.containsKey(item.data)) {
+        order.add(item);
+        remaining.remove(item.data);
+      } else {
+        for (final id in before[item.data] ?? const <int>[]) {
+          final next = _applications[id]?.groupId;
+          if (next != null &&
+              !before.containsKey(next) &&
+              remaining.remove(next)) {
+            order.add(SortableData(next));
+          }
+        }
+      }
+    }
+
+    for (final key in remaining) {
+      order.add(SortableData(key));
+    }
+
+    // Keep the saved pin order across monitors while leaving running apps in
+    // their existing slots.
+    final pinnedItems = {
+      for (final item in order)
+        if (_pinnedApps.containsKey(item.data))
+          item.data: item
+    };
+
+    final savedOrder = _pinnedApps.keys.iterator;
+    for (var i = 0; i < order.length; i++) {
+      if (pinnedItems.containsKey(order[i].data)) {
+        savedOrder.moveNext();
+        order[i] = pinnedItems[savedOrder.current]!;
+      }
+    }
+
+    for (final key in _members.keys) {
       if (refreshAll ||
           !listEquals(before[key], _members[key]) ||
           (changedId != null && _applications[changedId]?.groupId == key)) {
         _updateGroup(key);
       }
     }
-    for (final key in _groups.keys.toSet().difference(order.toSet())) {
+
+    for (final key in _groups.keys.toSet().difference(_members.keys.toSet())) {
       _groups.remove(key)!.dispose();
     }
+
     if (!listEquals(order, _order)) {
       setState(() => _order = order);
       _scheduleDockRectRefresh();
     }
   }
 
+  void _moveGroup(
+    SortableData<String> item, {
+    SortableData<String>? target,
+    bool after = false,
+  }) {
+    if (item == target ||
+        !_order.contains(item) ||
+        (target != null && !_order.contains(target))) {
+      return;
+    }
+
+    setState(() {
+      _order.remove(item);
+      final index = target == null
+          ? _order.length
+          : _order.indexOf(target) + (after ? 1 : 0);
+      _order.insert(index, item);
+    });
+
+    _pins.reorderVisible([
+      for (final group in _order)
+        if (_pinnedApps[group.data] case final app?)
+          app.desktopId!,
+    ]);
+  }
+
   void _updateGroup(String groupId) {
     final group = [for (final id in _members[groupId]!) _applications[id]!];
     final focused = group.where((app) => app.window!.focused).firstOrNull;
-    final application = focused ?? group.last;
+    final application = focused ?? group.lastOrNull ?? _pinnedApps[groupId]!;
+
     final item = DockEntry.application(
       item: groupId,
       application: application,
-      state: focused == null
-          ? DesktopApplicationItemState.open
-          : DesktopApplicationItemState.focused,
-      onPressed: () {
-        final target = group.firstWhere((app) => !app.window!.focused,
-            orElse: () => group.first);
-        _focusBackendWindow(target.window!.viewId);
-      },
+      state: group.isEmpty
+          ? DesktopApplicationItemState.none
+          : focused == null
+              ? DesktopApplicationItemState.open
+              : DesktopApplicationItemState.focused,
+      onPressed: group.isEmpty
+          ? null
+          : () {
+              final target = group.firstWhere((app) => !app.window!.focused,
+                  orElse: () => group.first);
+              _focusBackendWindow(target.window!.viewId);
+            },
+      onQuit: group.isEmpty
+          ? null
+          : () {
+              for (final item in group) {
+                _requestCloseBackendWindow(item.window!.viewId);
+              }
+            },
     );
+
     final notifier = _groups[groupId];
     if (notifier == null) {
       _groups[groupId] = ValueNotifier(item);
@@ -398,14 +508,27 @@ class _DesktopDockState extends State<DesktopDock> {
     }
   }
 
+  void _requestCloseBackendWindow(int viewId) {
+    final wm = _observedWm;
+    if (wm == null) {
+      return;
+    }
+    final target = wm.clientWindow(viewId);
+    if (target != null) {
+      wm.requestClose(target.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pad = 8 * theme.scaling;
     final itemRad = BorderRadius.circular((theme.radiusLg * 2) - pad);
+
     final List<Widget> dockWidgets = [
       DesktopApplicationItem.custom(
         key: const ValueKey('dock-launcher'),
+        title: "Show Apps",
         sizeFactor: 0.75,
         borderRadius: itemRad,
         child: FittedBox(
@@ -418,32 +541,66 @@ class _DesktopDockState extends State<DesktopDock> {
               .createMenu(),
         ),
       ),
-      for (final groupId in _order)
-        ValueListenableBuilder<DockEntry>(
-          key: ValueKey(groupId),
-          valueListenable: _groups[groupId]!,
-          builder: (_, entry, __) {
-            return DesktopApplicationContextMenu(
-              key: ValueKey<String>("dock-app-${entry.item!}"),
-              entryId: entry.application?.desktopId ?? entry.item!,
-              onOpenDetails: () {
-                // TODO
-              },
-              onQuit: () {
-                // TODO
-              },
-              child: DesktopApplicationItem.icon(
-                sizeFactor: 0.75,
-                borderRadius: itemRad,
-                entry: entry.item!,
-                application: entry.application,
-                itemState: entry.state,
-                onPressed: entry.onPressed,
-              ),
-            );
-          },
+      if (_order.isNotEmpty)
+        SortableLayer(
+          child: SortableDropFallback<String>(
+            onAccept: (item) => _moveGroup(item),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: pad,
+              children: [
+                for (final group in _order)
+                  Sortable<String>(
+                    key: ValueKey(group.data),
+                    data: group,
+                    onAcceptLeft: (item) => _moveGroup(item, target: group),
+                    onAcceptRight: (item) =>
+                        _moveGroup(item, target: group, after: true),
+                    child: ValueListenableBuilder<DockEntry>(
+                      valueListenable: _groups[group.data]!,
+                      builder: (_, entry, __) {
+                        final id = entry.application?.desktopId;
+                        final pinned = _pinnedApps.containsKey(group.data);
+                        return DesktopApplicationContextMenu(
+                          key: ValueKey<String>("dock-app-${entry.item!}"),
+                          entryId: entry.application?.desktopId ?? entry.item!,
+                          onOpenDetails: () {
+                            // TODO
+                          },
+                          onQuit: entry.onQuit,
+                          onPinToDock: id == null || pinned
+                              ? null
+                              : () {
+                                  final following =
+                                      _order.skip(_order.indexOf(group) + 1);
+                                  final nextPin = following
+                                      .map((item) =>
+                                          _pinnedApps[item.data]?.desktopId)
+                                      .whereType<String>()
+                                      .firstOrNull;
+                                  _pins.pin(id, before: nextPin);
+                                },
+                          onUnpinFromDock: pinned && id != null
+                              ? () => _pins.unpin(id)
+                              : null,
+                          child: DesktopApplicationItem.icon(
+                            sizeFactor: 0.75,
+                            borderRadius: itemRad,
+                            entry: entry.item!,
+                            application: entry.application,
+                            itemState: entry.state,
+                            onPressed: entry.onPressed,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
     ];
+
     return Align(
       alignment: Alignment.bottomCenter,
       widthFactor: 1.0,
@@ -512,18 +669,14 @@ class _DesktopDockState extends State<DesktopDock> {
 class DockEntry {
   final String? item;
   final ResolvedApplication? application;
-  //final Widget? custom;
   final DesktopApplicationItemState state;
-  //final bool launcher;
   final void Function()? onPressed;
   final void Function()? onQuit;
 
   DockEntry._({
     this.item,
     this.application,
-    //this.custom,
     this.state = DesktopApplicationItemState.none,
-    //this.launcher = false,
     this.onPressed,
     this.onQuit,
   });
@@ -543,18 +696,4 @@ class DockEntry {
       onQuit: onQuit,
     );
   }
-
-  /*factory DockEntry.custom({
-    required Widget custom,
-    DesktopApplicationItemState state = DesktopApplicationItemState.none,
-    bool launcher = false,
-    void Function()? onPressed,
-  }) {
-    return DockEntry._(
-      custom: custom,
-      state: state,
-      launcher: launcher,
-      onPressed: onPressed,
-    );
-  }*/
 }

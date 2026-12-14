@@ -28,6 +28,7 @@ import '../../components/desktop_application_item.dart';
 import '../../components/desktop_container.dart';
 import '../../provider/desktop_entry_provider.dart';
 import '../../provider/gpu_info_provider.dart';
+import '../../provider/dock_provider.dart';
 import '../desktop_menu_controller.dart';
 import '../desktop_menu_entry.dart';
 
@@ -207,8 +208,8 @@ class _LauncherMenuState extends State<LauncherMenu> {
             Divider(),
             _HorizontalChipScroller(items: _buildCategories(theme)),
             Expanded(
-              child: Consumer<DesktopEntryProvider>(
-                builder: (context, provider, child) {
+              child: Consumer2<DesktopEntryProvider, DockProvider>(
+                builder: (context, provider, pins, child) {
                   final currentEntries = provider.entries;
                   _entries = currentEntries.entries
                       .where((e) => !e.value.isHidden())
@@ -271,6 +272,12 @@ class _LauncherMenuState extends State<LauncherMenu> {
                             child: DesktopApplicationContextMenu.fromEntry(
                               key: ValueKey(e.key),
                               entry: e.value,
+                              onPinToDock: pins.ids.contains(e.key)
+                                  ? null
+                                  : () => pins.pin(e.key),
+                              onUnpinFromDock: pins.ids.contains(e.key)
+                                  ? () => pins.unpin(e.key)
+                                  : null,
                               onActionPerformed: () => widget.controller.closeMenu(),
                               child: DesktopApplicationItem.iconWithTitle(
                                 key: ValueKey(e.key),
