@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jdwm/jdwm.dart';
+import 'package:jdwm/src/ui/common/window_motion.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:jappeos_desktop/src/components/desktop_application_item.dart';
@@ -83,6 +84,109 @@ void main() {
     expect(DockProvider(file).ids, ['missing.desktop', 'editor.desktop']);
   });
 
+  testWidgets('dock reacts during a window drag and keeps its minimize targets',
+      (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('platform'), (_) async => null);
+    final menu = DesktopMenuController();
+    final catalog = _Catalog();
+    final manager = GlobalKey<WindowManagerState>();
+    file.writeAsStringSync('[]');
+    final pins = DockProvider(file);
+    final autoHide = ValueNotifier(false);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DesktopEntryProvider>.value(value: catalog),
+        ChangeNotifierProvider<DockProvider>.value(value: pins),
+        ChangeNotifierProvider<GpuInfoProvider>.value(value: _Gpu()),
+      ],
+      child: shadcn.ShadcnApp(
+        home: WindowManager(
+          key: manager,
+          monitorOverlayBuilder: (_, __) => ValueListenableBuilder<bool>(
+            valueListenable: autoHide,
+            builder: (_, hide, __) => DesktopDock(
+              registry: DesktopMenuRegistry(),
+              menuController: menu,
+              autoHide: hide,
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    Future<void> event(String method, int id,
+        [Map<String, Object> args = const {}]) async {
+      final done = Completer<void>();
+      tester.binding.channelBuffers.push(
+          'platform',
+          const StandardMethodCodec().encodeMethodCall(
+              MethodCall(method, {'view_id': id, 'protocol': 'xdg', ...args})),
+          (_) => done.complete());
+      await done.future;
+      await tester.pumpAndSettle();
+    }
+
+    Rect? target(int view) {
+      final id = manager.currentState!.clientWindow(view)!.id;
+      final finder =
+          find.byWidgetPredicate((w) => w is WindowMotion && w.id == id);
+      return tester
+          .widget<WindowMotion>(finder)
+          .motions
+          .resolve(id, tester.renderObject<RenderBox>(finder));
+    }
+
+    await event('map_toplevel_surface', 1);
+    await event('set_toplevel_app_id', 1, {'app_id': 'firefox'});
+    final firefox = find.byWidgetPredicate((widget) =>
+        widget is DesktopApplicationItem &&
+        widget.application?.desktopId == 'firefox.desktop');
+    final shown = tester.getRect(firefox);
+    final entry = manager.currentState!.clientWindow(1)!;
+    entry.windowRect =
+        Rect.fromLTWH(shown.center.dx - 120, shown.top - 240, 240, 160);
+    autoHide.value = true;
+    await tester.pumpAndSettle();
+    final hidden = find.byKey(const ValueKey('dockHidden'));
+    expect(hidden, findsNothing);
+
+    final drag = await tester
+        .startGesture(entry.windowRect.centerRight + const Offset(3, 0));
+    await event('interactive_move', 1);
+    Future<void> moveBy(double dy) async {
+      await drag.moveBy(Offset(0, dy));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump();
+    }
+
+    await moveBy(100);
+    expect(hidden, findsOneWidget);
+    await moveBy(-100);
+    expect(hidden, findsNothing);
+    await moveBy(100);
+    expect(hidden, findsOneWidget);
+    await drag.up();
+    await event('set_toplevel_state', 1, {'maximized': true, 'visible': true});
+    expect(target(1), shown);
+    await event('map_toplevel_surface', 2);
+    await event('set_toplevel_state', 2, {'maximized': true, 'visible': true});
+    final second = target(2);
+    expect(second, isNotNull);
+    expect(second!.left, greaterThan(target(1)!.left));
+    expect(second.top, shown.top);
+    await event('set_toplevel_app_id', 2, {'app_id': 'firefox'});
+    expect(target(2), shown);
+    expect(target(1), shown);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    JdwmBackendSession.shared.dispose();
+    menu.dispose();
+    catalog.dispose();
+    autoHide.dispose();
+    pins.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets(
       'dock groups update independently and keep their order across focus changes',
       (tester) async {
@@ -151,6 +255,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(item(1).itemState, DesktopApplicationItemState.focused);
     expect(x(1), lessThan(x(2)));
+
+    final wm = tester.state<WindowManagerState>(find.byType(WindowManager));
+    final first = wm.clientWindow(1)!;
+    await wm.requestMinimize(first.id);
+    await event(
+        'set_toplevel_state', 1, {'visible': false, 'maximized': false});
+    await tester.pumpAndSettle();
+    expect(wm.activeWindowId.value, wm.clientWindow(2)!.id);
+
+    await tester.tap(icon(1));
+    await tester.pump();
+    await event('set_toplevel_state', 1, {'visible': true, 'maximized': false});
+    await tester.pumpAndSettle();
+    expect(wm.activeWindowId.value, first.id);
+    expect(item(1).itemState, DesktopApplicationItemState.focused);
 
     final start = tester.getCenter(icon(2));
     final end = tester.getCenter(icon(1)) - const Offset(10, 0);
