@@ -136,11 +136,23 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
   Widget? _icon;
   late String _title;
   bool _isHovered = false, _isPressed = false;
+  double _scale = 1.0;
+  bool _animationDone = true;
 
   double get _width =>
       widget.showTitle ? 100 * widget.sizeFactor : 80 * widget.sizeFactor;
 
   double? get _height => widget.showTitle ? null : 80 * widget.sizeFactor;
+
+  void setPressed(bool pressed) => setState(() {
+    _isPressed = pressed;
+    if (pressed) {
+      _scale = 0.7;
+      _animationDone = false;
+    } else if (_animationDone) {
+      _scale = 1.0;
+    }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -204,14 +216,17 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
         child: _buildMaybeTooltip(
           title: title,
           child: MouseRegion(
-            onEnter: (p0) => setState(() => _isHovered = true),
-            onExit: (p0) => setState(() => _isHovered = false),
+            onEnter: (_) => setState(() => _isHovered = true),
+            onExit: (_) => setState(() => _isHovered = false),
             child: GestureDetector(
               onTap: onTap,
-              onTapDown: (p0) => setState(() => _isPressed = true),
-              onTapUp: (_) => setState(() => _isPressed = false),
-              onTapCancel: () => setState(() => _isPressed = false),
+              onTapDown: (_) => setPressed(true),
+              onTapUp: (_) => setPressed(false),
+              onTapCancel: () => setPressed(false),
               onSecondaryTap: onSecondaryTap,
+              onSecondaryTapDown: (_) => setPressed(true),
+              onSecondaryTapUp: (_) => setPressed(false),
+              onSecondaryTapCancel: () => setPressed(false),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: _isPressed
@@ -237,9 +252,13 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
                       spacing: 4 * theme.scaling,
                       children: [
                         AnimatedScale(
-                          scale: _isPressed ? 0.7 : 1,
+                          scale: _scale,
                           curve: Curves.easeOut,
                           duration: const Duration(milliseconds: 75),
+                          onEnd: () => setState(() {
+                            if (!_isPressed) _scale = 1.0;
+                            _animationDone = true;
+                          }),
                           child: SizedBox(
                             width: iconSize,
                             height: iconSize,
