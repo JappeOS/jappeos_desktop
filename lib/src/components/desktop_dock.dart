@@ -16,8 +16,6 @@
 
 // ignore_for_file: library_private_types_in_public_api
 
-import 'dart:async';
-
 import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:jdwm/jdwm.dart';
@@ -52,13 +50,14 @@ class DesktopDock extends StatefulWidget {
 
 class _DesktopDockState extends State<DesktopDock> {
   static const _kAnimDuration = kDefaultDuration;
-  static const _kUnhideDebounce = Duration(milliseconds: 120);
 
   final GlobalKey _dockShownKey = GlobalKey();
+  final GlobalKey _dockContentKey = GlobalKey();
+  final _iconKeys = <String, GlobalKey>{};
+  VoidCallback? _unregisterTargets;
   bool _showDock = true;
   bool _hoveringDock = false;
   bool _focusedWindowIntersectsDock = false;
-  bool _dockRectRefreshScheduled = false;
   bool _intersectionRecomputeScheduled = false;
   WindowManagerState? _observedWm;
   DesktopEntryProvider? _desktopEntries;
@@ -72,7 +71,6 @@ class _DesktopDockState extends State<DesktopDock> {
   final _groups = <String, ValueNotifier<DockEntry>>{};
   var _members = <String, List<int>>{};
   List<SortableData<String>> _order = [];
-  Timer? _unhideDebounceTimer;
 
   @override
   void initState() {
@@ -119,12 +117,11 @@ class _DesktopDockState extends State<DesktopDock> {
   @override
   void dispose() {
     _desktopEntries?.removeListener(_refreshCatalog);
-    _unhideDebounceTimer?.cancel();
     _unbind();
     for (final group in _groups.values) {
       group.dispose();
     }
-    _focusedWindow?.removeGeometryListener(_onFocusedWindowUpdated);
+    _focusedWindow?.removeGeometryListener(_scheduleIntersectionRecompute);
     super.dispose();
   }
 
@@ -142,12 +139,15 @@ class _DesktopDockState extends State<DesktopDock> {
     }
     _unbind();
     _observedWm = wm;
+    _unregisterTargets = wm.registerMinimizeTargetResolver(_minimizeTarget);
     wm.managedWindowIds.addListener(_syncMembership);
     wm.activeWindowId.addListener(_syncFocus);
     _syncMembership();
   }
 
   void _unbind() {
+    _unregisterTargets?.call();
+    _unregisterTargets = null;
     _observedWm?.managedWindowIds.removeListener(_syncMembership);
     _observedWm?.activeWindowId.removeListener(_syncFocus);
     for (final detach in _unsubscribe.values) {
@@ -254,8 +254,7 @@ class _DesktopDockState extends State<DesktopDock> {
     // their existing slots.
     final pinnedItems = {
       for (final item in order)
-        if (_pinnedApps.containsKey(item.data))
-          item.data: item
+        if (_pinnedApps.containsKey(item.data)) item.data: item
     };
 
     final savedOrder = _pinnedApps.keys.iterator;
@@ -275,12 +274,13 @@ class _DesktopDockState extends State<DesktopDock> {
     }
 
     for (final key in _groups.keys.toSet().difference(_members.keys.toSet())) {
+      _iconKeys.remove(key);
       _groups.remove(key)!.dispose();
     }
 
     if (!listEquals(order, _order)) {
       setState(() => _order = order);
-      _scheduleDockRectRefresh();
+      _scheduleIntersectionRecompute();
     }
   }
 
@@ -305,8 +305,7 @@ class _DesktopDockState extends State<DesktopDock> {
 
     _pins.reorderVisible([
       for (final group in _order)
-        if (_pinnedApps[group.data] case final app?)
-          app.desktopId!,
+        if (_pinnedApps[group.data] case final app?) app.desktopId!,
     ]);
   }
 
@@ -351,14 +350,9 @@ class _DesktopDockState extends State<DesktopDock> {
     if (identical(_focusedWindow, window)) {
       return;
     }
-    _focusedWindow?.removeGeometryListener(_onFocusedWindowUpdated);
+    _focusedWindow?.removeGeometryListener(_scheduleIntersectionRecompute);
     _focusedWindow = window;
-    _focusedWindow?.addGeometryListener(_onFocusedWindowUpdated);
-    _recomputeFocusedWindowIntersection();
-  }
-
-  void _onFocusedWindowUpdated() {
-    _recomputeFocusedWindowIntersection();
+    _focusedWindow?.addGeometryListener(_scheduleIntersectionRecompute);
     _scheduleIntersectionRecompute();
   }
 
@@ -372,26 +366,27 @@ class _DesktopDockState extends State<DesktopDock> {
       if (!mounted) {
         return;
       }
-      if (_showDock) {
-        _dockRect = _readRenderBounds(_dockShownKey) ?? _dockRect;
-      }
+      // Window moves notify before layout. Measure once the new bounds are visible.
       _recomputeFocusedWindowIntersection();
     });
   }
 
-  void _scheduleDockRectRefresh() {
-    if (_dockRectRefreshScheduled || !mounted) {
-      return;
-    }
-    _dockRectRefreshScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _dockRectRefreshScheduled = false;
-      if (!mounted) {
-        return;
-      }
-      _dockRect = _readRenderBounds(_dockShownKey) ?? _dockRect;
-      _recomputeFocusedWindowIntersection();
-    });
+  Rect? _minimizeTarget(WindowEntryId id) {
+    final wm = _observedWm;
+    if (wm == null) return null;
+
+    final view = _applications.keys
+        .where((view) => wm.clientWindow(view)?.id == id)
+        .firstOrNull;
+    final key = _iconKeys[_applications[view]?.groupId];
+    if (key == null) return null;
+
+    // The slot stays at its shown position while the contents slide away.
+    final slot = _readRenderBounds(_dockShownKey);
+    final content = _readRenderBounds(_dockContentKey);
+    final icon = _readRenderBounds(key);
+    if (slot == null || content == null || icon == null) return null;
+    return icon.shift(slot.topLeft - content.topLeft);
   }
 
   Rect? _readRenderBounds(GlobalKey key) {
@@ -408,13 +403,7 @@ class _DesktopDockState extends State<DesktopDock> {
   }
 
   Rect? _resolveDockRect() {
-    if (_showDock) {
-      final liveDockRect = _readRenderBounds(_dockShownKey);
-      if (liveDockRect != null) {
-        _dockRect = liveDockRect;
-        return liveDockRect;
-      }
-    }
+    _dockRect = _readRenderBounds(_dockShownKey) ?? _dockRect;
     return _dockRect;
   }
 
@@ -458,26 +447,8 @@ class _DesktopDockState extends State<DesktopDock> {
       final focusedRect = _resolveFocusedWindowRect(wm, focusedWindow);
       intersects = focusedRect.overlaps(dockRect);
     }
-    if (intersects) {
-      _unhideDebounceTimer?.cancel();
-      if (!_focusedWindowIntersectsDock) {
-        _focusedWindowIntersectsDock = true;
-      }
-      _refreshDockVisibility();
-      return;
-    }
-    if (!_focusedWindowIntersectsDock) {
-      _refreshDockVisibility();
-      return;
-    }
-    _unhideDebounceTimer?.cancel();
-    _unhideDebounceTimer = Timer(_kUnhideDebounce, () {
-      if (!mounted) {
-        return;
-      }
-      _focusedWindowIntersectsDock = false;
-      _refreshDockVisibility();
-    });
+    _focusedWindowIntersectsDock = intersects;
+    _refreshDockVisibility();
   }
 
   void _refreshDockVisibility() {
@@ -493,7 +464,7 @@ class _DesktopDockState extends State<DesktopDock> {
       _showDock = shouldShow;
     });
     if (shouldShow) {
-      _scheduleDockRectRefresh();
+      _scheduleIntersectionRecompute();
     }
   }
 
@@ -551,7 +522,7 @@ class _DesktopDockState extends State<DesktopDock> {
               children: [
                 for (final group in _order)
                   Sortable<String>(
-                    key: ValueKey(group.data),
+                    key: _iconKeys.putIfAbsent(group.data, GlobalKey.new),
                     data: group,
                     onAcceptLeft: (item) => _moveGroup(item, target: group),
                     onAcceptRight: (item) =>
@@ -604,65 +575,70 @@ class _DesktopDockState extends State<DesktopDock> {
     return Align(
       alignment: Alignment.bottomCenter,
       widthFactor: 1.0,
-      child: MouseRegion(
-        hitTestBehavior: HitTestBehavior.translucent,
-        onEnter: (event) {
-          _hoveringDock = true;
-          _refreshDockVisibility();
-        },
-        onExit: (event) {
-          _hoveringDock = false;
-          _refreshDockVisibility();
-        },
-        child: Padding(
-          padding: _showDock
-              ? EdgeInsets.only(bottom: 4 * Theme.of(context).scaling)
-              : EdgeInsets.zero,
-          child: Row(
-            children: [
-              const Spacer(),
-              AnimatedSwitcher(
-                duration: _kAnimDuration,
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) {
-                  final slide = Tween<Offset>(
-                    begin: const Offset(0, 1),
-                    end: Offset.zero,
-                  ).animate(animation);
-                  return ClipRect(
-                    clipBehavior: Clip.none,
-                    child: FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(position: slide, child: child),
-                    ),
-                  );
-                },
-                child: _showDock
-                    ? DesktopOverlayContainer(
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          IgnorePointer(
+            ignoring: !_showDock,
+            child: ExcludeFocus(
+              excluding: !_showDock,
+              child: MouseRegion(
+                hitTestBehavior: HitTestBehavior.translucent,
+                onEnter: (_) => _hover(true),
+                onExit: (_) => _hover(false),
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: 4 * theme.scaling),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
                         key: _dockShownKey,
-                        increasedBorderRadius: true,
-                        padding: EdgeInsets.all(pad),
-                        child: MouseRegion(
-                          opaque: true,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: pad,
-                            children: dockWidgets,
+                        child: AnimatedSlide(
+                          duration: _kAnimDuration,
+                          curve: Curves.easeOutCubic,
+                          offset: _showDock ? Offset.zero : const Offset(0, 1),
+                          child: AnimatedOpacity(
+                            duration: _kAnimDuration,
+                            opacity: _showDock ? 1 : 0,
+                            child: DesktopOverlayContainer(
+                              key: _dockContentKey,
+                              increasedBorderRadius: true,
+                              padding: EdgeInsets.all(pad),
+                              child: MouseRegion(
+                                opaque: true,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: pad,
+                                  children: dockWidgets,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      )
-                    : SizedBox(
-                        key: const ValueKey('dockHidden'),
-                        height: 2 * Theme.of(context).scaling,
                       ),
+                    ],
+                  ),
+                ),
               ),
-              const Spacer(),
-            ],
+            ),
           ),
-        ),
+          if (!_showDock)
+            MouseRegion(
+              onEnter: (_) => _hover(true),
+              child: SizedBox(
+                key: const ValueKey('dockHidden'),
+                width: double.infinity,
+                height: 2 * theme.scaling,
+              ),
+            ),
+        ],
       ),
     );
+  }
+
+  void _hover(bool value) {
+    _hoveringDock = value;
+    _refreshDockVisibility();
   }
 }
 
