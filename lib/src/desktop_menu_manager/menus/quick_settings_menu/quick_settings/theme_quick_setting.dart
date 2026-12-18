@@ -42,7 +42,7 @@ class ThemeQuickSetting extends StatelessWidget
 
   @override
   Widget buildDetails(BuildContext context) {
-    final scheme = context.select<DesktopSettingsService, ColorScheme>(
+    final scheme = context.select<DesktopSettingsService, ColorScheme?>(
       (v) => v.appearanceColorScheme,
     );
     return QuickSettingDetailsPage(
@@ -52,16 +52,23 @@ class ThemeQuickSetting extends StatelessWidget
       onToggle: (_) async => await _toggleTheme(
         context.read<DesktopSettingsService>(),
       ),
-      child: Text("Coming soon!"),
+      child: scheme == null
+          ? Text("No color schemes available.")
+          : Text("Coming soon!"),
     );
   }
 
   @override
-  bool canBuild(BuildContext context) => true;
+  bool canBuild(BuildContext context) {
+    final scheme = context.select<DesktopSettingsService, ColorScheme?>(
+      (v) => v.appearanceColorScheme,
+    );
+    return scheme != null;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = context.select<DesktopSettingsService, ColorScheme>(
+    final scheme = context.select<DesktopSettingsService, ColorScheme?>(
       (v) => v.appearanceColorScheme,
     );
     final item = QuickSettingChipItem(
@@ -69,12 +76,13 @@ class ThemeQuickSetting extends StatelessWidget
       title: _title,
       icon: _icon,
       isEnabled: _isEnabled(scheme),
-      subtitle: _isEnabled(scheme) ? 'Dark' : 'Light',
+      subtitle: scheme != null ? (_isEnabled(scheme) ? 'Dark' : 'Light') : 'None',
       hasDetails: hasDetails,
-      onToggle: () async => await _toggleTheme(
+      onToggle: scheme != null ? () async => await _toggleTheme(
         context.read<DesktopSettingsService>(),
-      ),
-      onOpenDetails: () => QuickSettingsDetailsController.of(context).open(this),
+      ) : null,
+      onOpenDetails: () =>
+          QuickSettingsDetailsController.of(context).open(this),
     );
 
     return QuickSettingChipTile(item: item);
@@ -83,7 +91,7 @@ class ThemeQuickSetting extends StatelessWidget
   String get _title => "Theme";
   IconData get _icon => Icons.brightness_6;
 
-  bool _isEnabled(ColorScheme p) => p == ColorScheme.dark;
+  bool _isEnabled(ColorScheme? p) => p == ColorScheme.dark;
 
   Future<void> _toggleTheme(DesktopSettingsService s) async {
     final scheme = s.appearanceColorScheme == ColorScheme.light

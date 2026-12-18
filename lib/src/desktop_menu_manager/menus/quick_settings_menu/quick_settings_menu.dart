@@ -52,7 +52,8 @@ class _QuickSettingsMenuState extends State<QuickSettingsMenu> {
           child: ChangeNotifierProvider(
             create: (_) => QuickSettingsDetailsController(),
             builder: (context, _) {
-              final controller = context.watch<QuickSettingsDetailsController>();
+              final controller =
+                  context.watch<QuickSettingsDetailsController>();
 
               final child = controller.isOpen
                   ? KeyedSubtree(
@@ -101,8 +102,7 @@ class _QuickSettingsPageSwitcher extends StatelessWidget {
         );
       },
       transitionBuilder: (child, animation) {
-        final isDetails =
-            (child.key as ValueKey).value == 'details';
+        final isDetails = (child.key as ValueKey).value == 'details';
 
         if (direction == QuickSettingsPageDirection.forward) {
           if (isDetails) {
@@ -161,7 +161,8 @@ class _QuickSettingsMainPageState extends State<_QuickSettingsMainPage> {
     return Padding(
       padding: EdgeInsets.all(16 * theme.scaling),
       child: ButtonStyleOverride.inherit(
-        decoration: (context, states, value) => (value as BoxDecoration).copyWith(
+        decoration: (context, states, value) =>
+            (value as BoxDecoration).copyWith(
           borderRadius: BorderRadius.circular(theme.radiusXl),
         ),
         child: Column(
@@ -169,9 +170,12 @@ class _QuickSettingsMainPageState extends State<_QuickSettingsMainPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 8 * theme.scaling,
           children: [
-            _QuickSettingsPowerPanel(contributors: widget.entry.qsPowerContributors),
-            _QuickSettingsChipPanel(contributors: widget.entry.qsChipContributors),
-            _QuickSettingsSliderPanel(contributors: widget.entry.qsSliderContributors),
+            _QuickSettingsPowerPanel(
+                contributors: widget.entry.qsPowerContributors),
+            _QuickSettingsChipPanel(
+                contributors: widget.entry.qsChipContributors),
+            _QuickSettingsSliderPanel(
+                contributors: widget.entry.qsSliderContributors),
           ],
         ),
       ),
@@ -199,23 +203,20 @@ class _QuickSettingsPowerPanel extends StatelessWidget {
     );
 
     items.addAll([
-      if (!hasNoItems)
-        const Spacer(),
+      if (!hasNoItems) const Spacer(),
       IconButton.secondary(
-        icon: const Icon(Icons.lock),
-        onPressed: () async {
-          try {
-            final greeter = context.read<GreeterProvider>()
-                as GreeterLockscreenProvider;
-            await greeter.lock();
-          } catch (e) {
-            debugPrint("Failed to lock session: $e");
-          }
-        }
-      ),
+          icon: const Icon(Icons.lock),
+          onPressed: () async {
+            try {
+              final greeter =
+                  context.read<GreeterProvider>() as GreeterLockscreenProvider;
+              await greeter.lock();
+            } catch (e) {
+              debugPrint("Failed to lock session: $e");
+            }
+          }),
       IconButton.secondary(icon: const Icon(Icons.settings), onPressed: () {}),
-      if (hasNoItems)
-        const Spacer(),
+      if (hasNoItems) const Spacer(),
       _QuickSettingsPowerButton(),
     ]);
 
@@ -242,6 +243,15 @@ class _QuickSettingsChipPanel extends StatelessWidget {
         .map((c) => c.build(context))
         .toList();
 
+    if (items.isEmpty) {
+      return SizedBox(
+        height: 50,
+        child: Center(
+          child: Text('No quick settings available').small().muted(),
+        ),
+      );
+    }
+
     for (int i = 0; i < items.length; i += 2) {
       final firstItem = items[i];
       final secondItem = (i + 1 < items.length) ? items[i + 1] : null;
@@ -256,7 +266,10 @@ class _QuickSettingsChipPanel extends StatelessWidget {
         children: [
           Expanded(child: firstItem),
           SizedBox(width: 8 * theme.scaling),
-          if (secondItem != null) Expanded(child: secondItem) else const Spacer(),
+          if (secondItem != null)
+            Expanded(child: secondItem)
+          else
+            const Spacer(),
         ],
       ));
     }
@@ -299,7 +312,8 @@ class _QuickSettingsPowerButton extends StatefulWidget {
   const _QuickSettingsPowerButton({super.key});
 
   @override
-  State<_QuickSettingsPowerButton> createState() => _QuickSettingsPowerButtonState();
+  State<_QuickSettingsPowerButton> createState() =>
+      _QuickSettingsPowerButtonState();
 }
 
 class _QuickSettingsPowerButtonState extends State<_QuickSettingsPowerButton> {
@@ -326,24 +340,26 @@ class _QuickSettingsPowerButtonState extends State<_QuickSettingsPowerButton> {
         capability == PowerActionCapability.authenticationRequired;
     return MenuButton(
       trailing: interactive ? const Icon(Icons.lock_outline) : null,
-      onPressed: !(capability?.shouldShowOptionAsDisabled ?? true) ? (_) async {
-        try {
-          await invoke(interactive);
-        } catch (error, stack) {
-          debugPrint('$label failed: $error\n$stack');
-          if (!mounted) return;
-          showToast(
-            context: context,
-            builder: (context, overlay) => SurfaceCard(
-              child: Basic(
-                title: Text('$label could not be completed'),
-                subtitle: const Text(
-                    'Authorization may be required, or the system may be busy.'),
-              ),
-            ),
-          );
-        }
-      } : null,
+      onPressed: !(capability?.shouldShowOptionAsDisabled ?? true)
+          ? (_) async {
+              try {
+                await invoke(interactive);
+              } catch (error, stack) {
+                debugPrint('$label failed: $error\n$stack');
+                if (!mounted) return;
+                showToast(
+                  context: context,
+                  builder: (context, overlay) => SurfaceCard(
+                    child: Basic(
+                      title: Text('$label could not be completed'),
+                      subtitle: const Text(
+                          'Authorization may be required, or the system may be busy.'),
+                    ),
+                  ),
+                );
+              }
+            }
+          : null,
       child: Text(label),
     );
   }

@@ -98,11 +98,12 @@ class _QuickSettingSliderTileState extends State<QuickSettingSliderTile> {
         ),
         Expanded(
           child: Slider(
+            enabled: widget.item.onChanged != null,
             value: SliderValue.single(displayValue),
-            onChanged: (p0) {
+            onChanged: widget.item.onChanged != null ? (p0) {
               setState(() => _localValue = p0.value);
               widget.item.onChanged?.call(p0.value);
-            },
+            } : null,
             onChangeEnd: (p0) {
               // Release local override - let the service value take over
               setState(() => _localValue = null);
