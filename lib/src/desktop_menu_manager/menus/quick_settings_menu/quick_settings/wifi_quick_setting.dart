@@ -88,7 +88,7 @@ class WifiQuickSetting extends StatelessWidget
         if (d.state == NetworkDeviceState.connecting) {
           subtitle += '...';
         } else if (d.state == NetworkDeviceState.disconnected) {
-          subtitle += 'Online';
+          subtitle += 'Disconnected';
         } else if (d.state == NetworkDeviceState.unavailable) {
           subtitle += 'Off';
         } else if (d.state == NetworkDeviceState.connected) {
@@ -206,6 +206,10 @@ class WifiQuickSetting extends StatelessWidget
   }
 }
 
+typedef _NetworkKey = (String, String);
+
+_NetworkKey _keyOf(WifiAccessPoint ap) => (ap.ssid, ap.security.toLowerCase());
+
 class _WifiNetworkList extends StatefulWidget {
   const _WifiNetworkList();
 
@@ -214,162 +218,176 @@ class _WifiNetworkList extends StatefulWidget {
 }
 
 class _WifiNetworkListState extends State<_WifiNetworkList> {
-  final List<Object> _shownDetails = [];
   final Set<Object> _scannedDevices = {};
+  WifiAccessPoint? _selected;
+  int _selectedIndex = 0;
+  bool _busy = false;
+  String? _scanError;
+
+  Future<void> _scan(
+    NetworkManagerService network,
+    NetworkWifiDevice device,
+  ) async {
+    if (!mounted) return;
+    try {
+      await network.scanWifi(device);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _scanError = 'Could not refresh Wi-Fi networks.');
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final network = _shownDetails.isEmpty
-        ? context.watch<NetworkManagerService>()
-        : context.read<NetworkManagerService>();
-
+    final network = context.watch<NetworkManagerService>();
     final devices = network.wifiDevices.where((d) => !d.isUnavailable);
-
     for (final device in devices) {
-      if (!_scannedDevices.contains(device.path)) {
-        _scannedDevices.add(device.path);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          network.scanWifi(device);
-        });
+      if (_scannedDevices.add(device.path)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _scan(network, device));
       }
     }
 
-    final wifiAps = _cleanAndOrderAccessPoints(
-      devices.expand((d) => d.accessPoints).toList(),
-    );
+    final aps = _cleanAndOrderAccessPoints(devices.expand((d) => d.accessPoints));
 
-    if (wifiAps.isEmpty) {
-      return const Text('No Wi-Fi networks available');
+    // Keep the editor at the same position, even across a gap in scan results.
+    final selected = _selected;
+    _NetworkKey? missing;
+    if (selected != null) {
+      final key = _keyOf(selected);
+      final index = aps.indexWhere((ap) => _keyOf(ap) == key);
+      if (index < 0) missing = key;
+      final ap = index < 0 ? selected : aps.removeAt(index);
+      aps.insert(_selectedIndex.clamp(0, aps.length), ap);
     }
 
-    return ListView.builder(
+    if (aps.isEmpty) {
+      return Text(_scanError ?? 'No Wi-Fi networks available');
+    }
+
+    return ListView(
       shrinkWrap: true,
-      itemCount: wifiAps.length,
-      itemBuilder: (context, index) {
-        final ap = wifiAps.elementAt(index);
-        return _WifiNetworkItem(
-          key: ValueKey(ap.path),
-          ap: ap,
-          showDetails: _shownDetails.contains(ap.path),
-          onShowDetailsChanged: (show) {
-            setState(() {
-              if (show) {
-                _shownDetails.add(ap.path);
-              } else {
-                _shownDetails.remove(ap.path);
-              }
-            });
-          },
-        );
-      },
+      children: [
+        if (_scanError != null)
+          Text(_scanError!),
+        for (final (index, ap) in aps.indexed)
+          _WifiNetworkItem(
+            key: ValueKey(_keyOf(ap)),
+            ap: ap,
+            available: _keyOf(ap) != missing,
+            selected: selected != null && _keyOf(ap) == _keyOf(selected),
+            busy: _busy,
+            onStart: () {
+              if (_busy) return false;
+              setState(() {
+                _selected = ap;
+                _selectedIndex = index;
+                _busy = true;
+              });
+              return true;
+            },
+            onFailure: () => setState(() => _busy = false),
+            onDismiss: () => setState(() {
+              _selected = null;
+              _busy = false;
+            }),
+          ),
+      ],
     );
   }
 
-  List<WifiAccessPoint> _cleanAndOrderAccessPoints(List<WifiAccessPoint> accessPoints) {
-    bool isBetter(WifiAccessPoint a, WifiAccessPoint b) {
-      if (a.connected != b.connected) return a.connected; // connected first
-      if (a.strength != b.strength) return a.strength > b.strength; // stronger first
-      if (a.frequency != b.frequency) return a.frequency > b.frequency; // higher freq first
-      return a.path.toString().compareTo(b.path.toString()) < 0; // stable fallback
+  List<WifiAccessPoint> _cleanAndOrderAccessPoints(
+    Iterable<WifiAccessPoint> accessPoints,
+  ) {
+    int compare(WifiAccessPoint a, WifiAccessPoint b) {
+      if (a.connected != b.connected) return a.connected ? -1 : 1;
+
+      final strength = b.strength.compareTo(a.strength);
+      if (strength != 0)              return strength;
+
+      final frequency = b.frequency.compareTo(a.frequency);
+      if (frequency != 0)             return frequency;
+
+      final name = a.ssid.toLowerCase().compareTo(b.ssid.toLowerCase());
+      if (name != 0)                  return name;
+
+      return a.path.value.compareTo(b.path.value);
     }
 
-    // 1) Deduplicate exact same AP object path (defensive).
-    final byPath = <String, WifiAccessPoint>{};
+    final byNetwork = <_NetworkKey, WifiAccessPoint>{};
     for (final ap in accessPoints) {
-      final pathKey = ap.path.toString();
-      final existing = byPath[pathKey];
-      if (existing == null || isBetter(ap, existing)) {
-        byPath[pathKey] = ap;
-      }
-    }
+      if (ap.ssid.isEmpty) continue;
 
-    // 2) Collapse duplicates by SSID+security (same network name from multiple BSSIDs/radios).
-    final byNetwork = <String, WifiAccessPoint>{};
-    for (final ap in byPath.values) {
-      final ssid = ap.ssid.trim();
-      if (ssid.isEmpty) continue;
-      final networkKey = '${ssid.toLowerCase()}|${ap.security.toLowerCase()}';
+      final networkKey = _keyOf(ap);
       final existing = byNetwork[networkKey];
-      if (existing == null || isBetter(ap, existing)) {
+      if (existing == null || compare(ap, existing) < 0) {
         byNetwork[networkKey] = ap;
       }
     }
 
-    // 3) Final deterministic ordering.
-    final result = byNetwork.values.toList()
-      ..sort((a, b) {
-        if (a.connected != b.connected) return (b.connected ? 1 : 0) - (a.connected ? 1 : 0);
-        final strengthCmp = b.strength.compareTo(a.strength);
-        if (strengthCmp != 0) return strengthCmp;
-        final freqCmp = b.frequency.compareTo(a.frequency);
-        if (freqCmp != 0) return freqCmp;
-        final ssidCmp = a.ssid.toLowerCase().compareTo(b.ssid.toLowerCase());
-        if (ssidCmp != 0) return ssidCmp;
-        return a.path.toString().compareTo(b.path.toString());
-      });
-
-    return List<WifiAccessPoint>.unmodifiable(result);
+    return byNetwork.values.toList()..sort(compare);
   }
 }
 
 class _WifiNetworkItem extends StatefulWidget {
   final WifiAccessPoint ap;
-  final bool showDetails;
-  final void Function(bool)? onShowDetailsChanged;
+  final bool available;
+  final bool selected;
+  final bool busy;
+  final bool Function() onStart;
+  final VoidCallback onFailure;
+  final VoidCallback onDismiss;
 
   const _WifiNetworkItem({
     super.key,
     required this.ap,
-    this.showDetails = false,
-    this.onShowDetailsChanged,
+    required this.available,
+    required this.selected,
+    required this.busy,
+    required this.onStart,
+    required this.onFailure,
+    required this.onDismiss,
   });
 
   @override
   State<_WifiNetworkItem> createState() => _WifiNetworkItemState();
 }
 
-class _WifiNetworkItemState extends State<_WifiNetworkItem> {
-  final FocusNode _focusNode = FocusNode();
+class _WifiNetworkItemState extends State<_WifiNetworkItem>
+    with AutomaticKeepAliveClientMixin {
   bool _hovered = false;
-  bool _connecting = false;
+  bool _editing = false;
   String _password = '';
-  String _passwordError = '';
+  String _error = '';
 
-  bool get _hasSecurity => widget.ap.security.isNotEmpty;
+  bool get _hasSecurity =>
+      !const {'', 'open', 'owe'}.contains(_keyOf(widget.ap).$2);
   bool get _isConnected => widget.ap.connected;
+  bool get _connecting => widget.selected && widget.busy;
 
   @override
-  void initState() {
-    super.initState();
-    _focusNode.requestFocus();
-  }
+  bool get wantKeepAlive => widget.selected;
 
   @override
-  void dispose() {
-    _focusNode.dispose();
-    super.dispose();
+  void didUpdateWidget(_WifiNetworkItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected) {
+      updateKeepAlive();
+      if (!widget.selected) {
+        _editing = false;
+        _password = '';
+        _error = '';
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final theme = Theme.of(context);
     return _buildBase(
-      onPressed: () async {
-        if (_connecting) return;
-        if (!widget.showDetails && _isConnected) {
-          await _disconnect();
-          return;
-        }
-        if (!widget.showDetails && !await _tryConnect() && mounted) {
-          setState(() {
-            _passwordError = '';
-            widget.onShowDetailsChanged?.call(true);
-          });
-        }
-      },
-      onTapOutside: () => setState(() {
-        widget.onShowDetailsChanged?.call(false);
-      }),
+      onPressed: widget.busy || !widget.available ? null : () => _run(),
+      onTapOutside: widget.selected && !widget.busy ? widget.onDismiss : null,
       onHover: (v) => setState(() => _hovered = v),
       hasHover: _hovered,
       theme: theme,
@@ -386,28 +404,27 @@ class _WifiNetworkItemState extends State<_WifiNetworkItem> {
     bool hasHover = false,
   }) => TapRegion(
     onTapOutside: (_) => onTapOutside?.call(),
-    onTapInside: widget.showDetails ? (_) => onPressed?.call() : null,
     behavior: HitTestBehavior.translucent,
     child: MouseRegion(
       onEnter: (_) => onHover?.call(true),
       onExit: (_) => onHover?.call(false),
       opaque: false,
       hitTestBehavior: HitTestBehavior.translucent,
-      child: widget.showDetails
-      ? Padding(
-        padding: EdgeInsets.symmetric(vertical: 4 * theme.scaling),
-        child: Card(
-          filled: true,
-          fillColor: hasHover
-              ? theme.colorScheme.secondary
-              : theme.colorScheme.card,
-          child: child,
-        ),
-      )
-      : GhostButton(
-        onPressed: onPressed,
-        child: child,
-      ),
+      child: _editing || _error.isNotEmpty
+          ? Padding(
+              padding: EdgeInsets.symmetric(vertical: 4 * theme.scaling),
+              child: Card(
+                filled: true,
+                fillColor: hasHover
+                    ? theme.colorScheme.secondary
+                    : theme.colorScheme.card,
+                child: child,
+              ),
+            )
+          : GhostButton(
+              onPressed: onPressed,
+              child: child,
+            ),
     ),
   );
 
@@ -419,53 +436,65 @@ class _WifiNetworkItemState extends State<_WifiNetworkItem> {
       Row(
         spacing: 8 * theme.scaling,
         children: [
-          Icon(WifiQuickSetting._iconFromSignalStrenth(
-            widget.ap.strength,
-            _hasSecurity)),
+          Icon(
+            WifiQuickSetting._iconFromSignalStrenth(
+              widget.ap.strength,
+              _hasSecurity,
+            ),
+          ),
           Expanded(
             child: Text(
               widget.ap.ssid,
               textAlign: TextAlign.start,
               overflow: TextOverflow.ellipsis,
-              style: ButtonStyle.ghost().textStyle.call(context, {WidgetState.selected}),
+              style: ButtonStyle.ghost()
+                  .textStyle
+                  .call(context, {WidgetState.selected}),
             ),
           ),
-          if (_connecting)
+          if (_connecting && !_editing)
             const CircularProgressIndicator()
           else if (_isConnected)
-            (_hovered
-                ? const Text("Disconnect")
-                : const Icon(Icons.check))
-          else if (_hovered && !widget.showDetails)
+            (_hovered ? const Text("Disconnect") : const Icon(Icons.check))
+          else if (_hovered && !_editing && _error.isEmpty)
             const Text("Connect"),
         ],
       ),
-      if (widget.showDetails)
+      if (_editing)
         _buildDetails(theme),
-      if (_passwordError.isNotEmpty)
+      if (!widget.available)
+        const Text('Network out of range. Waiting for it to reappear.'),
+      if (_error.isNotEmpty)
         Text(
-          _passwordError,
+          _error,
           style: theme.typography.small.copyWith(color: Colors.red),
+        ),
+      if (_error.isNotEmpty && !_editing && widget.available)
+        Wrap(
+          children: [
+            GhostButton(
+                onPressed: () => _run(), child: const Text('Retry')),
+            if (_hasSecurity && !_isConnected)
+              GhostButton(
+                onPressed: () => setState(() {
+                  _editing = true;
+                  _error = '';
+                }),
+                child: const Text('Enter password'),
+              ),
+          ],
         ),
     ],
   );
 
   Widget _buildDetails(ThemeData theme) {
-    void connect() async {
-      if (await _tryConnect(_password) && mounted) {
-        setState(() {
-          widget.onShowDetailsChanged?.call(false);
-        });
-      }
-    }
-
     return Row(
       spacing: 8 * theme.scaling,
       children: [
         Icon(Icons.lock),
         Expanded(
           child: TextField(
-            focusNode: _focusNode,
+            autofocus: true,
             features: [
               InputFeature.passwordToggle(
                 visibility: InputFeatureVisibility.textNotEmpty,
@@ -479,12 +508,17 @@ class _WifiNetworkItemState extends State<_WifiNetworkItem> {
             autocorrect: false,
             filled: true,
             enabled: !_connecting,
-            onChanged: (v) => _password = v,
-            onSubmitted: (v) => connect(),
+            onChanged: (v) => setState(() {
+              _password = v;
+              _error = '';
+            }),
+            onSubmitted: (v) => _run(v),
           ),
         ),
         PrimaryButton(
-          onPressed: _connecting ? null : () => connect(),
+          onPressed: widget.busy || !widget.available || _password.isEmpty
+              ? null
+              : () => _run(_password),
           child: _connecting
               ? const CircularProgressIndicator()
               : const Text("Connect"),
@@ -493,37 +527,50 @@ class _WifiNetworkItemState extends State<_WifiNetworkItem> {
     );
   }
 
-  Future<void> _disconnect() async {
-    if (_connecting) return;
-    final network = context.read<NetworkManagerService>();
-    final device = network.wifiDevices.firstWhere((d) => d.accessPoints.contains(widget.ap));
-    try {
-      setState(() => _connecting = true);
-      await network.disconnectWifi(device);
-    } finally {
-      if (mounted) {
-        setState(() => _connecting = false);
-      }
+  Future<void> _run([String password = '']) async {
+    if (widget.busy || !widget.available || (_editing && password.isEmpty)) {
+      return;
     }
-  }
 
-  Future<bool> _tryConnect([String password = '']) async {
-    if (_connecting) return false;
     final network = context.read<NetworkManagerService>();
-    final device = network.wifiDevices.firstWhere((d) => d.accessPoints.contains(widget.ap));
-    try {
-      setState(() => _connecting = true);
-      await network.connectWifi(device, widget.ap, password);
-    } on Exception {
-      if (mounted) {
-        setState(() => _passwordError = 'Invalid password'); // TODO: Better error handling
-      }
-      return false;
-    } finally {
-      if (mounted) {
-        setState(() => _connecting = false);
-      }
+    final ap = widget.ap;
+    final disconnect = ap.connected;
+    if (_editing && disconnect) {
+      widget.onDismiss();
+      return;
     }
-    return true;
+
+    if (!widget.onStart()) return;
+    setState(() => _error = '');
+
+    try {
+      final device = network.wifiDevices.firstWhereOrNull(
+        (d) => d.accessPoints.any((current) => current.path == ap.path),
+      );
+      if (device == null) {
+        throw WifiConnectException('Network no longer available.');
+      }
+      if (disconnect) {
+        await network.disconnectWifi(device);
+      } else {
+        await network.connectWifi(device, ap, password);
+      }
+      if (mounted) widget.onDismiss();
+      return;
+    } on WifiAuthException {
+      if (!mounted) return;
+      _editing = _hasSecurity;
+      _error = !_editing || password.isNotEmpty
+          ? 'Authentication failed. Check your credentials.'
+          : '';
+    } on WifiConnectException catch (error) {
+      _error = error.message;
+    } catch (_) {
+      _error = disconnect
+          ? 'Could not disconnect from Wi-Fi.'
+          : 'Could not connect to Wi-Fi.';
+    }
+
+    if (mounted) widget.onFailure();
   }
 }
