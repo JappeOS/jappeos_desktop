@@ -30,7 +30,7 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         _config(ConfigFile::Open("desktop_settings.toml")),
         _cfgWallpaper(_config.AddEntry("appearance", "wallpaper", std::string())),
         _cfgColorScheme(_config.AddEntry("appearance", "color_scheme", ColorScheme::LIGHT)),
-        _cfgColorSchemeAccent(_config.AddEntry("appearance", "color_scheme_accent", std::string()))
+        _cfgTheme(_config.AddEntry("appearance", "theme", std::string("/usr/share/jappeos/themes/default.json")))
     {
         RegisterProperty<std::string>(
             "AppearanceWallpaper",
@@ -41,6 +41,11 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
             "AppearanceColorScheme",
             _cfgColorScheme,
             [&](const auto& value) { SetColorScheme(value); }
+        );
+        RegisterProperty<std::string>(
+            "AppearanceTheme",
+            _cfgTheme,
+            [&](const auto& value) { SetTheme(value); }
         );
     }
 
@@ -75,6 +80,23 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
             );
 
         _cfgColorScheme.Set(colorScheme);
+    }
+
+    void DesktopSettingsService::SetTheme(const std::string& theme) const
+    {
+        if (theme.empty())
+            throw DBusException(
+                DBUS_ERROR_INVALID_ARGS,
+                "Cannot set theme: empty file name provided."
+            );
+
+        if (std::error_code ec; !std::filesystem::is_regular_file(theme, ec))
+            throw DBusException(
+                DBUS_ERROR_FILE_NOT_FOUND,
+                "Cannot set theme: file is not valid: " + ec.message()
+            );
+
+        _cfgTheme.Set(theme);
     }
 
 }

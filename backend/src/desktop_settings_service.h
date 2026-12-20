@@ -49,10 +49,11 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
 
         ConfigEntry& _cfgWallpaper;
         ConfigEntry& _cfgColorScheme;
-        ConfigEntry& _cfgColorSchemeAccent;
+        ConfigEntry& _cfgTheme;
 
         void SetWallpaper(const std::string& wallpaper) const;
         void SetColorScheme(const std::string& colorScheme) const;
+        void SetTheme(const std::string& theme) const;
 
         template<typename T, typename Setter = std::nullptr_t>
         void RegisterProperty(std::string name, ConfigEntry& entry, Setter setter = nullptr)
