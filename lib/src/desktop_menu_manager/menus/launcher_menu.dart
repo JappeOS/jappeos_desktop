@@ -218,6 +218,9 @@ class _LauncherMenuState extends State<LauncherMenu> {
                   final results = _searchEntries(_query);
                   _lastResults = results;
                   if (results.isEmpty) {
+                    if (!provider.ready) {
+                      return const Center(child: Text('Loading applications...'));
+                    }
                     return Center(
                       child: Text('No results'),
                     );
@@ -235,9 +238,6 @@ class _LauncherMenuState extends State<LauncherMenu> {
                           (gridWidth - (_columns - 1) * crossSpacing) / _columns;
 
                       _tileHeight = tileWidth / aspectRatio;
-
-                      final results = _searchEntries(_query);
-                      _lastResults = results;
 
                       return GridView.builder(
                         controller: _scrollController,

@@ -29,6 +29,7 @@ import 'components/desktop_dock.dart';
 import 'components/desktop_notifications.dart';
 import 'components/desktop_panel_visibility.dart';
 import 'components/desktop_top_bar.dart';
+import 'components/global_cursor_gate.dart';
 import 'constants.dart';
 import 'desktop_actions.dart';
 import 'desktop_keybinds.dart';
@@ -127,8 +128,10 @@ class DesktopState extends State<Desktop> {
             lazy: false,
           ),
           ChangeNotifierProvider(create: (_) => DockProvider.forUser()),
-          ListenableProvider<DesktopEntryProvider>(
-            create: (_) => DesktopEntryProvider(),
+          ChangeNotifierProvider<DesktopEntryProvider>(
+            create: (context) => DesktopEntryProvider(
+              priorityIds: context.read<DockProvider>().ids,
+            ),
             lazy: false,
           ),
           ListenableProvider(
@@ -145,7 +148,7 @@ class DesktopState extends State<Desktop> {
         wrapBuilder: (_, p1) => DesktopKeybinds(
           registry: _menuRegistry,
           menuController: _menuController,
-          child: p1,
+          child: GlobalCursorGate(child: p1),
         ),
         monitorLayoutBuilder: (p0, p1) {
           for (int i = 0; i < p1.length; i++) {

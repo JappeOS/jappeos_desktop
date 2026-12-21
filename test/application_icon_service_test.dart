@@ -39,6 +39,42 @@ ResolvedApplication resolved({
       ),
     );
 void main() {
+  test(
+      'shared bytes survive targeted invalidation and theme changes preserve local requests',
+      () async {
+    final dir = Directory.systemTemp.createTempSync('shared-icons-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/app.png')..writeAsBytesSync([1, 2, 3]);
+    final service = ApplicationIconService((_) async => file);
+    final local = service.requestFile(file);
+    final named = service.requestNamed('app', size: 24, dpr: 1);
+    final app = service.request(resolved(), size: 48, dpr: 2);
+    final bytes = (await local.future).single.bytes!;
+    expect((await named.future).single.bytes, same(bytes));
+    expect((await app.future).first.bytes, same(bytes));
+    service.invalidateApplications({'test.desktop'});
+    expect(service.request(resolved(), size: 48, dpr: 2), isNot(same(app)));
+    expect(service.requestNamed('app', size: 24, dpr: 1), same(named));
+    file.writeAsBytesSync([4]);
+    service.invalidateTheme();
+    expect(service.requestFile(file), same(local));
+    expect(
+        (await service.requestNamed('app', size: 24, dpr: 1).future)
+            .single
+            .bytes,
+        [4]);
+  });
+
+  test('identical client and desktop names resolve once', () async {
+    var calls = 0;
+    final service = ApplicationIconService((_) async {
+      calls++;
+      return null;
+    });
+    await service.sources(resolved(name: 'desktop'), size: 32, dpr: 1);
+    expect(calls, 1);
+  });
+
   test('named requests cache size/DPI variants and survive window removal',
       () async {
     final dir = Directory.systemTemp.createTempSync('named-icons-');

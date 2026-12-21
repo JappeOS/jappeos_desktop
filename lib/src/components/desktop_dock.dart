@@ -57,6 +57,7 @@ class _DesktopDockState extends State<DesktopDock> {
   VoidCallback? _unregisterTargets;
   bool _showDock = true;
   bool _hoveringDock = false;
+  int  _openContextMenus = 0;
   bool _focusedWindowIntersectsDock = false;
   bool _intersectionRecomputeScheduled = false;
   WindowManagerState? _observedWm;
@@ -456,7 +457,10 @@ class _DesktopDockState extends State<DesktopDock> {
       return;
     }
     final shouldShow =
-        !widget.autoHide || !_focusedWindowIntersectsDock || _hoveringDock;
+        !widget.autoHide ||
+        !_focusedWindowIntersectsDock ||
+        _hoveringDock ||
+        _openContextMenus > 0;
     if (shouldShow == _showDock) {
       return;
     }
@@ -535,11 +539,11 @@ class _DesktopDockState extends State<DesktopDock> {
                         return DesktopApplicationContextMenu(
                           key: ValueKey<String>("dock-app-${entry.item!}"),
                           entryId: entry.application?.desktopId ?? entry.item!,
-                          onOpenDetails: () {
+                          onOpenDetailsAction: () {
                             // TODO
                           },
-                          onQuit: entry.onQuit,
-                          onPinToDock: id == null || pinned
+                          onQuitAction: entry.onQuit,
+                          onPinToDockAction: id == null || pinned
                               ? null
                               : () {
                                   final following =
@@ -551,9 +555,11 @@ class _DesktopDockState extends State<DesktopDock> {
                                       .firstOrNull;
                                   _pins.pin(id, before: nextPin);
                                 },
-                          onUnpinFromDock: pinned && id != null
+                          onUnpinFromDockAction: pinned && id != null
                               ? () => _pins.unpin(id)
                               : null,
+                          onOpened: () => _contextMenu(true),
+                          onClosed: () => _contextMenu(false),
                           child: DesktopApplicationItem.icon(
                             sizeFactor: 0.75,
                             borderRadius: itemRad,
@@ -604,12 +610,15 @@ class _DesktopDockState extends State<DesktopDock> {
                               key: _dockContentKey,
                               increasedBorderRadius: true,
                               padding: EdgeInsets.all(pad),
-                              child: MouseRegion(
-                                opaque: true,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: pad,
-                                  children: dockWidgets,
+                              child: AnimatedSize(
+                                duration: _kAnimDuration,
+                                child: MouseRegion(
+                                  opaque: true,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    spacing: pad,
+                                    children: dockWidgets,
+                                  ),
                                 ),
                               ),
                             ),
@@ -638,6 +647,15 @@ class _DesktopDockState extends State<DesktopDock> {
 
   void _hover(bool value) {
     _hoveringDock = value;
+    _refreshDockVisibility();
+  }
+
+  void _contextMenu(bool opened) {
+    if (opened) {
+      _openContextMenus++;
+    } else {
+      _openContextMenus--;
+    }
     _refreshDockVisibility();
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,79 @@ import 'package:freedesktop_desktop_entry/freedesktop_desktop_entry.dart';
 import 'package:jappeos_desktop/src/provider/desktop_entry_provider.dart';
 
 void main() {
+  test('unrelated events do not trigger catalog reloads', () async {
+    final root = await Directory.systemTemp.createTemp('desktop-noise-');
+    final apps = Directory('${root.path}/applications')..createSync();
+    var loads = 0;
+    final watcher = InstalledDesktopFilesWatcher(
+      applicationDirectories: [apps.path],
+      debounceDuration: const Duration(milliseconds: 10),
+      loadEntries: () async {
+        loads++;
+        return {};
+      },
+    );
+    addTearDown(() async {
+      await watcher.stopListening();
+      await root.delete(recursive: true);
+    });
+    await watcher.start();
+    await File('${apps.path}/mimeinfo.cache').writeAsString('changed');
+    await File('${root.path}/unrelated.desktop').writeAsString('changed');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(loads, 1);
+  });
+
+  test('stopping during a pending load suppresses publication', () async {
+    final started = Completer<void>();
+    final loading = Completer<Map<String, DesktopEntry>>();
+    final watcher = InstalledDesktopFilesWatcher(
+      applicationDirectories: const [],
+      loadEntries: () {
+        started.complete();
+        return loading.future;
+      },
+      onChanged: (_) => fail('published after stop'),
+    );
+    final startup = watcher.start();
+    await started.future;
+    final stop = watcher.stopListening();
+    loading.complete({});
+    await Future.wait([startup, stop]);
+    await watcher.stopListening();
+  });
+
+  test('default catalog publishes pins first and reconciles removals',
+      () async {
+    final root = await Directory.systemTemp.createTemp('desktop-priority-');
+    final app = File('${root.path}/app.desktop')
+      ..writeAsStringSync('[Desktop Entry]\nName=App');
+    File('${root.path}/other.desktop')
+        .writeAsStringSync('[Desktop Entry]\nName=Other');
+    final snapshots = <Set<String>>[];
+    final watcher = InstalledDesktopFilesWatcher(
+      applicationDirectories: [root.path],
+      priorityIds: ['app'],
+      debounceDuration: const Duration(milliseconds: 10),
+      onPriority: (entries) => snapshots.add(entries.keys.toSet()),
+      onChanged: (entries) => snapshots.add(entries.keys.toSet()),
+    );
+    addTearDown(() async {
+      await watcher.stopListening();
+      await root.delete(recursive: true);
+    });
+    await watcher.start();
+    expect(snapshots, [
+      {'app'},
+      {'app', 'other'}
+    ]);
+    await app.delete();
+    for (var i = 0; i < 100 && snapshots.length == 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(snapshots.last, {'other'});
+  });
+
   test('watches new directories, file changes, and directory replacement',
       () async {
     final root = await Directory.systemTemp.createTemp('desktop-watcher-');

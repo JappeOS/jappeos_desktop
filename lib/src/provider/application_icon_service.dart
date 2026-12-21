@@ -58,7 +58,12 @@ class ApplicationIconService {
   final _cache = <Object, ApplicationIconRequest>{};
   final _viewKeys = <int, Set<Object>>{};
   final _viewRevisions = <int, int>{};
-  final _costs = <Object, int>{};
+  final _applications = <Object, String>{};
+  final _local = <Object>{};
+  final _files = <String, ApplicationIconSource>{};
+  final _pending = <String, Future<ApplicationIconSource?>>{};
+  final _references = <ApplicationIconSource, int>{};
+  final _paths = Expando<String>();
   int _bytes = 0;
   int _generation = 0;
   int get generation => _generation;
@@ -70,13 +75,34 @@ class ApplicationIconService {
     _cache.clear();
     _viewKeys.clear();
     _viewRevisions.clear();
-    _costs.clear();
+    _applications.clear();
+    _local.clear();
+    _files.clear();
+    _references.clear();
+    _pending.clear();
     _bytes = 0;
   }
 
   void _remove(Object key) {
-    _cache.remove(key);
-    _bytes -= _costs.remove(key) ?? 0;
+    final request = _cache.remove(key);
+    _applications.remove(key);
+    _local.remove(key);
+
+    for (final source in request?.value ?? const <ApplicationIconSource>[]) {
+      final count = _references[source];
+      if (count == null) continue;
+      if (count > 1) {
+        _references[source] = count - 1;
+      } else {
+        _references.remove(source);
+        _bytes -= _cost(source);
+        final path = _paths[source];
+        if (path != null && identical(_files[path], source)) {
+          _files.remove(path);
+        }
+      }
+    }
+
     for (final id in _viewKeys.keys.toList()) {
       final keys = _viewKeys[id]!;
       keys.remove(key);
@@ -85,6 +111,24 @@ class ApplicationIconService {
         _viewRevisions.remove(id);
       }
     }
+  }
+
+  static int _cost(ApplicationIconSource source) =>
+      source.bytes?.length ?? source.pixels?.rgba.length ?? 0;
+
+  void invalidateApplications(Set<String> ids) {
+    for (final key in _applications.keys.toList()) {
+      if (ids.contains(_applications[key])) _remove(key);
+    }
+  }
+
+  void invalidateTheme() {
+    _generation++;
+    for (final key in _cache.keys.toList()) {
+      if (!_local.contains(key)) _remove(key);
+    }
+    _files.clear();
+    _pending.clear();
   }
 
   void retainWindows(Set<int> ids) {
@@ -149,6 +193,7 @@ class ApplicationIconService {
     return _requestCached(
       key,
       () => _load(app, size, dpr),
+      desktopId: app.desktopId,
       viewId: app.window?.viewId,
       revision: metadata?.revision ?? 0,
     );
@@ -164,24 +209,27 @@ class ApplicationIconService {
       _requestCached(
           (name: name, size: size, dpr: dpr, generation: _generation),
           () async {
-        final sources = <ApplicationIconSource>[];
-        await _addNamed(sources, <String>{}, name, size, dpr, nameOnly: true);
-        return List.unmodifiable(sources);
+        final source =
+            await _named(name, size, dpr, _generation, nameOnly: true);
+        return List.unmodifiable([if (source != null) source]);
       });
 
   /// Loads a local raster or SVG file using the same limits as theme icons.
   /// File contents are cached until eviction or [invalidate].
   ApplicationIconRequest requestFile(File file) => _requestCached(
-        (path: file.absolute.path, generation: _generation),
+        (path: file.absolute.path,),
         () async {
-          final source = await _readFile(file);
+          final source = await _sharedFile(file, _generation);
           return List.unmodifiable([if (source != null) source]);
         },
+        local: true,
       );
 
   ApplicationIconRequest _requestCached(
     Object key,
     Future<List<ApplicationIconSource>> Function() load, {
+    String? desktopId,
+    bool local = false,
     int? viewId,
     int revision = 0,
   }) {
@@ -201,6 +249,9 @@ class ApplicationIconService {
       _viewKeys.putIfAbsent(viewId, () => <Object>{}).add(key);
     }
 
+    if (local) _local.add(key);
+    if (desktopId != null) _applications[key] = desktopId;
+    final generation = _generation;
     final request = ApplicationIconRequest._(load());
     _cache[key] = request;
 
@@ -211,14 +262,16 @@ class ApplicationIconService {
     request.future.then((sources) {
       if (!identical(_cache[key], request)) return;
 
-      final cost = sources.fold<int>(
-        0,
-        (total, source) =>
-            total + (source.bytes?.length ?? source.pixels?.rgba.length ?? 0),
-      );
+      for (final source in sources) {
+        final path = _paths[source];
+        if (generation == _generation && path != null) {
+          _files[path] = source;
+        }
+        final count = _references[source] ?? 0;
+        if (count == 0) _bytes += _cost(source);
+        _references[source] = count + 1;
+      }
 
-      _costs[key] = cost;
-      _bytes += cost;
       while (_bytes > 32 * 1024 * 1024 && _cache.isNotEmpty) {
         _remove(_cache.keys.first);
       }
@@ -249,37 +302,56 @@ class ApplicationIconService {
     }
   }
 
-  Future<void> _addNamed(
-    List<ApplicationIconSource> sources,
-    Set<String> paths,
+  // Share in-flight reads. Completed files live only as long as a cached
+  // request retains them, so the byte budget covers both caches.
+  Future<ApplicationIconSource?> _sharedFile(File file, int generation) {
+    if (generation != _generation) return Future.value(null);
+
+    final path = file.absolute.path;
+    final cached = _files[path];
+    if (cached != null) return Future.value(cached);
+
+    return _pending.putIfAbsent(path, () {
+      return _readFile(file).then((source) {
+        if (source != null) _paths[source] = path;
+        return source;
+      }).whenComplete(() {
+        if (generation == _generation) _pending.remove(path);
+      });
+    });
+  }
+
+  Future<ApplicationIconSource?> _named(
     String? name,
     double size,
-    double dpr, {
-    bool nameOnly = false,
-  }) async {
-    if (name == null || name.isEmpty) return;
-    // Client icon names must never resolve to files on the compositor host.
+    double dpr,
+    int generation,
+    {bool nameOnly = false}
+  ) async {
+    if (name == null || name.isEmpty) return null;
     if (nameOnly &&
         (name.contains('/') ||
-            name.contains('\\') ||
+            name.contains(r'\') ||
             name == '.' ||
             name == '..')) {
-      return;
+      return null;
     }
-    
+
     try {
-      final file = await lookup(IconQuery(
-        name: name,
-        size: size.ceil(),
-        scale: dpr.ceil().clamp(1, 8),
-        extensions: const ['png', 'svg'],
-      ));
-      if (file == null || !paths.add(file.path)) return;
-      final source = await _readFile(file);
-      if (source != null) sources.add(source);
+      final file = File(name).isAbsolute
+          ? File(name)
+          : await lookup(IconQuery(
+              name: name,
+              size: size.ceil(),
+              scale: dpr.ceil().clamp(1, 8),
+              extensions: const ['png', 'svg'],
+            ));
+      if (file != null) return await _sharedFile(file, generation);
     } catch (_) {
-      // A missing/broken theme must not prevent client or generic fallback.
+      // Broken theme data must not prevent client or generic fallback.
     }
+
+    return null;
   }
 
   Future<List<ApplicationIconSource>> _load(
@@ -287,24 +359,24 @@ class ApplicationIconService {
     double size,
     double dpr,
   ) async {
-    final sources = <ApplicationIconSource>[];
-    final paths = <String>{};
-
-    await _addNamed(sources, paths, app.window?.metadata.iconName, size, dpr,
-        nameOnly: true);
-
-    for (final image in orderedImages(
-      app.window?.metadata.images ?? const [],
-      size,
-      dpr,
-    )) {
-      if (_hasVisiblePixels(image)) {
-        sources.add(ApplicationIconSource.pixels(image));
-      }
-    }
-
-    await _addNamed(sources, paths,
-        app.entry?.entries[DesktopEntryKey.icon.string]?.value, size, dpr);
-    return List.unmodifiable(sources);
+    final metadata = app.window?.metadata;
+    final client = metadata?.iconName;
+    final desktop = app.entry?.entries[DesktopEntryKey.icon.string]?.value;
+    final first = _named(client, size, dpr, _generation, nameOnly: true);
+    final last = desktop == client &&
+            desktop != null &&
+            !desktop.contains('/') &&
+            !desktop.contains(r'\')
+        ? first
+        : _named(desktop, size, dpr, _generation);
+    final images = orderedImages(metadata?.images ?? const [], size, dpr);
+    final primary = await first;
+    final fallback = await last;
+    return List.unmodifiable([
+      if (primary != null) primary,
+      for (final image in images)
+        if (_hasVisiblePixels(image)) ApplicationIconSource.pixels(image),
+      if (fallback != null && !identical(fallback, primary)) fallback,
+    ]);
   }
 }

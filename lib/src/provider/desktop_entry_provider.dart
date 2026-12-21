@@ -20,10 +20,9 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 import 'package:freedesktop_desktop_entry/freedesktop_desktop_entry.dart';
-// ignore: implementation_imports
-import 'package:freedesktop_desktop_entry/src/utils.dart';
 import 'package:path/path.dart' as p;
 
+import '../components/global_cursor_gate.dart';
 import '../lifecycle_handler.dart';
 import 'gpu_info_provider.dart';
 import 'application_resolver.dart';
@@ -37,27 +36,47 @@ class DesktopEntryProvider extends ChangeNotifier {
   Map<String, DesktopEntry> get entries => _entries;
   ApplicationResolver resolver = ApplicationResolver(const {});
   late final ApplicationIconService icons = ApplicationIconService(
-    (query) async => (await _themeLoadingFuture).findIcon(query));
+      (query) async => (await _themeLoadingFuture).findIcon(query));
 
-  DesktopEntryProvider() {
+  bool _disposed = false;
+  bool _ready = false;
+  bool get ready => _ready;
+  final _readyCompleter = Completer();
+  StreamSubscription<int>? _themeChanges;
+
+  DesktopEntryProvider({Iterable<String> priorityIds = const []}) {
+    displayBusy(_readyCompleter.future.timeout(const Duration(seconds: 60)));
     _themeLoadingFuture = _loadThemes();
     _watcher = InstalledDesktopFilesWatcher(
-      onChanged: (entries) {
+      priorityIds: priorityIds,
+      onPriority: (entries) {
         _entries = entries;
         resolver = ApplicationResolver(entries);
-        icons.invalidate();
+        notifyListeners();
+      },
+      onChanged: (entries) {
+        final changed =
+            _entries.keys.where((id) => entries[id] != _entries[id]).toSet();
+        icons.invalidateApplications(changed);
+        if (!_ready) _readyCompleter.complete();
+        _ready = true;
+        _entries = entries;
+        resolver = ApplicationResolver(entries);
         notifyListeners();
       },
       onError: (error, stackTrace) {
         stderr.writeln('Error watching desktop files: $error\n$stackTrace');
       },
     )..start().onError((error, stackTrace) {
-      stderr.writeln('Error starting desktop files watcher: $error\n$stackTrace');
-    });
+        stderr.writeln(
+            'Error starting desktop files watcher: $error\n$stackTrace');
+      });
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    unawaited(_themeChanges?.cancel());
     icons.invalidate();
     safeAsyncDispose(_watcher.stopListening);
     super.dispose();
@@ -67,8 +86,8 @@ class DesktopEntryProvider extends ChangeNotifier {
     DesktopEntry desktopEntry,
     GpuInfoProvider gpuInfoProvider, {
     String action = "",
-    Map<String, String> environment = const {}}
-  ) async {
+    Map<String, String> environment = const {},
+  }) async {
     final baseEntries = desktopEntry.entries;
     final actionEntries = desktopEntry.actions[action];
 
@@ -85,7 +104,8 @@ class DesktopEntryProvider extends ChangeNotifier {
         exec = aexec;
       }
 
-      final bool? aterminal = actionEntries[DesktopEntryKey.terminal.string]?.value.getBoolean();
+      final bool? aterminal =
+          actionEntries[DesktopEntryKey.terminal.string]?.value.getBoolean();
       if (aterminal != null) {
         terminal = aterminal;
       }
@@ -95,8 +115,11 @@ class DesktopEntryProvider extends ChangeNotifier {
     if (exec == null) {
       return false;
     }
-    terminal ??= baseEntries[DesktopEntryKey.terminal.string]?.value.getBoolean() ?? false;
-    return _launchApplication(
+    terminal ??=
+        baseEntries[DesktopEntryKey.terminal.string]?.value.getBoolean() ??
+            false;
+
+    final launchFuture = _launchApplication(
       command: exec,
       terminal: terminal,
       environment: {
@@ -106,6 +129,9 @@ class DesktopEntryProvider extends ChangeNotifier {
         ),
       },
     );
+
+    displayBusy(launchFuture);
+    return launchFuture;
   }
 
   Future<bool> _launchApplication({
@@ -122,13 +148,13 @@ class DesktopEntryProvider extends ChangeNotifier {
         await Process.start(
           'kgx',
           ['-e', command],
-          environment: environment
+          environment: environment,
         );
       } else {
         await Process.start(
           '/bin/sh',
           ['-c', command],
-          environment: environment
+          environment: environment,
         );
       }
       return true;
@@ -139,8 +165,6 @@ class DesktopEntryProvider extends ChangeNotifier {
   }
 
   Future<FreedesktopIconTheme> _loadThemes() async {
-    final themeList = await FreedesktopIconTheme.installedThemes;
-
     // TODO: Select preferred icon theme via settings in JappeOS
     // Prefer a general-purpose theme before hicolor, which may contain only
     // application icons. Filesystem discovery order is not a theme preference.
@@ -153,10 +177,17 @@ class DesktopEntryProvider extends ChangeNotifier {
       'hicolor',
     ];
 
-    final selectedTheme = preferredThemes.firstWhereOrNull(themeList.contains) ??
-        themeList.firstOrNull;
-
-    return await FreedesktopIconTheme.loadTheme(theme: selectedTheme ?? "");
+    final theme = await FreedesktopIconTheme.loadPreferredTheme(preferredThemes);
+    if (!_disposed) {
+      _themeChanges = theme.changes.listen((_) {
+        if (_disposed) return;
+        icons.invalidateTheme();
+        notifyListeners();
+      }, onError: (Object error, StackTrace stack) {
+        if (!_disposed) stderr.writeln('Icon theme watch failed: $error\n$stack');
+      });
+    }
+    return theme;
   }
 }
 
@@ -176,7 +207,9 @@ class InstalledDesktopFilesWatcher {
     this.onChanged,
     this.onError,
     this.applicationDirectories,
-    this.loadEntries = parseAllInstalledDesktopFiles,
+    this.loadEntries,
+    this.priorityIds = const [],
+    this.onPriority,
     this.debounceDuration = const Duration(milliseconds: 100),
   });
 
@@ -184,14 +217,23 @@ class InstalledDesktopFilesWatcher {
   final DesktopFilesWatcherErrorCallback? onError;
   final Duration debounceDuration;
   final Iterable<String>? applicationDirectories;
-  final Future<Map<String, DesktopEntry>> Function() loadEntries;
+  final Future<Map<String, DesktopEntry>> Function()? loadEntries;
+  final Iterable<String> priorityIds;
+  final DesktopEntriesChanged? onPriority;
+  late final _catalog = DesktopEntryCatalog(
+    applicationDirectories: _applicationPaths,
+    onDiagnostic: stderr.writeln,
+  );
+  final _dirty = <String>{};
+  bool _reconcile = true;
+  bool _published = false;
 
   late final Set<String> _applicationPaths =
       (applicationDirectories ?? getApplicationDirectories())
           .map((path) => p.normalize(p.absolute(path)))
           .toSet();
 
-  final Map<String, StreamSubscription<FileSystemEvent>> _subscriptions = {};
+  XdgDirectoryWatcher? _directories;
 
   Timer? _refreshTimer;
 
@@ -226,11 +268,6 @@ class InstalledDesktopFilesWatcher {
 
   Future<void> _startImpl() async {
     try {
-      await _syncSubscriptions();
-
-      // Stop may have been requested while startup was in progress.
-      if (_stopRequested) return;
-
       // Load initial state and notify listeners.
       await _refreshEntries();
     } catch (_) {
@@ -246,87 +283,30 @@ class InstalledDesktopFilesWatcher {
     }
   }
 
-  // Watch the nearest existing parent as well as the application directory.
-  // This discovers directories created after login and survives replacement.
+  // Ordinary file edits reuse the existing watches. Rebuild them only
+  // when a directory is created, removed, moved or replaced.
   Future<void> _syncSubscriptions() async {
-    final desiredPaths = <String>{};
-    for (final path in _applicationPaths) {
-      var parent = p.dirname(path);
-      while (!Directory(parent).existsSync()) {
-        final next = p.dirname(parent);
-        if (next == parent) break;
-        parent = next;
-      }
-      desiredPaths.add(parent);
-      if (Directory(path).existsSync()) desiredPaths.add(path);
-    }
-
-    for (final path in desiredPaths) {
-      if (_stopRequested) return;
-      if (_subscriptions.containsKey(path)) continue;
-      try {
-        _subscriptions[path] = Directory(path).watch().listen(
-          (event) => _handleFileSystemEvent(path, event),
-          onError: (Object error, StackTrace stackTrace) {
-            if (!_stopRequested) _reportError(error, stackTrace);
-          },
-          onDone: () {
-            _subscriptions.remove(path);
-            _scheduleRefresh();
-          },
-        );
-      } catch (error, stackTrace) {
-        _reportError(error, stackTrace);
-      }
-    }
-
-    for (final path in _subscriptions.keys.toList()) {
-      if (!desiredPaths.contains(path)) {
-        await _subscriptions.remove(path)!.cancel();
-      }
-    }
-  }
-
-  // MARK: - Filesystem events
-
-  void _handleFileSystemEvent(
-    String dirPath,
-    FileSystemEvent event,
-  ) {
-    if (_stopRequested) return;
-
-    // A move can involve a .desktop file at either its source or
-    // destination, so consider both paths where available.
-    final paths = <String>[event.path];
-
-    if (event is FileSystemMoveEvent && event.destination != null) {
-      paths.add(event.destination!);
-    }
-
-    final relevant = paths.any(
-      (path) {
-        final absolutePath = p.isAbsolute(path)
-            ? p.normalize(path)
-            : p.normalize(p.join(dirPath, path));
-        return _applicationPaths.any((applicationPath) =>
-            absolutePath == applicationPath ||
-            p.isWithin(absolutePath, applicationPath) ||
-            _isDirectDesktopFile(applicationPath, absolutePath));
-      },
+    if (_directories != null && !_reconcile) return;
+    final previous = _directories;
+    final next = XdgDirectoryWatcher(
+      onChange: _handleFileSystemEvent,
+      onError: _reportError,
     );
-
-    if (relevant) {
-      _scheduleRefresh();
-    }
+    _directories = next;
+    await Future.wait(_applicationPaths.map(next.add));
+    await previous?.close();
   }
 
-  bool _isDirectDesktopFile(String dirPath, String eventPath) {
-    final normalizedPath = p.isAbsolute(eventPath)
-        ? p.normalize(eventPath)
-        : p.normalize(p.join(dirPath, eventPath));
-
-    return p.dirname(normalizedPath) == dirPath &&
-        normalizedPath.endsWith('.desktop');
+  void _handleFileSystemEvent(String? file) {
+    if (_stopRequested) return;
+    if (file == null) {
+      _reconcile = true;
+    } else if (file.endsWith('.desktop')) {
+      _dirty.add(file);
+    } else {
+      return;
+    }
+    _scheduleRefresh();
   }
 
   void _scheduleRefresh() {
@@ -377,18 +357,42 @@ class InstalledDesktopFilesWatcher {
         try {
           await _syncSubscriptions();
           if (_stopRequested) break;
-          final parsedEntries = await loadEntries();
+
+          final paths = _reconcile ? null : _dirty.toList();
+          _dirty.clear();
+          _reconcile = false;
+          final loader = loadEntries;
+          final parsedEntries = loader != null
+              ? await loader()
+              : (await _catalog.refresh(
+                  changedPaths: paths,
+                  priorityIds: priorityIds,
+                  onPriority: (snapshot) {
+                    if (!_stopRequested && !_reconcile && _dirty.isEmpty) {
+                      onPriority?.call(snapshot.entries);
+                    }
+                  },
+                )).entries;
 
           // Parsing cannot necessarily be cancelled, but its result
           // must not be published after shutdown has begun.
           if (_stopRequested) break;
 
+          if (_reconcile || _dirty.isNotEmpty) continue;
+          if (_published &&
+              const MapEquality<String, DesktopEntry>()
+                  .equals(desktopEntries, parsedEntries)) {
+            continue;
+          }
+
+          _published = true;
           desktopEntries = parsedEntries;
 
           onChanged?.call(
             Map<String, DesktopEntry>.unmodifiable(desktopEntries),
           );
         } catch (error, stackTrace) {
+          _reconcile = true;
           if (!_stopRequested) {
             _reportError(error, stackTrace);
           }
@@ -434,20 +438,9 @@ class InstalledDesktopFilesWatcher {
   }
 
   Future<void> _cancelSubscriptions() async {
-    final subscriptions =
-        List<StreamSubscription<FileSystemEvent>>.of(_subscriptions.values);
-
-    _subscriptions.clear();
-
-    await Future.wait(
-      subscriptions.map((subscription) async {
-        try {
-          await subscription.cancel();
-        } catch (error, stackTrace) {
-          _reportError(error, stackTrace);
-        }
-      }),
-    );
+    final directories = _directories;
+    _directories = null;
+    await directories?.close();
   }
 
   void _reportError(Object error, StackTrace stackTrace) {

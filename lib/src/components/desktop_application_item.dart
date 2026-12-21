@@ -16,6 +16,8 @@
 
 // ignore_for_file: library_private_types_in_public_api
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:freedesktop_desktop_entry/freedesktop_desktop_entry.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
@@ -133,6 +135,8 @@ class DesktopApplicationItem extends StatefulWidget {
 }
 
 class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
+  // Keep the active gesture and scale animation when the tooltip wrapper changes.
+  final _interactionKey = GlobalKey();
   Widget? _icon;
   late String _title;
   bool _isHovered = false, _isPressed = false;
@@ -209,16 +213,20 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
     final colorScheme = theme.colorScheme;
     final hoveredColor = colorScheme.primary.withValues(alpha: 0.08);
     final pressedColor = colorScheme.primary.withValues(alpha: 0.12);
+    final contextMenuOpen = DesktopApplicationContextMenuScope.isOpen(context);
     return SizedBox(
       width: _width,
       height: _height,
       child: RepaintBoundary(
         child: _buildMaybeTooltip(
           title: title,
+          showTooltip: !widget.showTitle && !contextMenuOpen,
           child: MouseRegion(
+            key: _interactionKey,
             onEnter: (_) => setState(() => _isHovered = true),
             onExit: (_) => setState(() => _isHovered = false),
             child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: onTap,
               onTapDown: (_) => setPressed(true),
               onTapUp: (_) => setPressed(false),
@@ -233,7 +241,8 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
                       ? pressedColor
                       : (_isHovered ||
                               widget.itemState ==
-                                  DesktopApplicationItemState.focused
+                                  DesktopApplicationItemState.focused ||
+                              contextMenuOpen
                           ? hoveredColor
                           : null),
                   borderRadius: widget.borderRadius ??
@@ -326,8 +335,9 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
   Widget _buildMaybeTooltip({
     required String title,
     required Widget child,
+    required bool showTooltip,
   }) {
-    if (widget.showTitle) return child;
+    if (!showTooltip) return child;
     return Tooltip(
       tooltip: (_) => TooltipContainer(child: Text(title)),
       alignment: const Alignment(0.0, -1.15),
@@ -340,25 +350,29 @@ class DesktopApplicationContextMenu extends StatefulWidget {
   final String? entryId;
   final DesktopEntry? desktopEntry;
   final Widget child;
-  final void Function()? onQuit;
-  final void Function()? onOpenDetails;
-  final void Function()? onPinToDock;
-  final void Function()? onUnpinFromDock;
+  final void Function()? onQuitAction;
+  final void Function()? onOpenDetailsAction;
+  final void Function()? onPinToDockAction;
+  final void Function()? onUnpinFromDockAction;
   /// Gets called after an action is performed, such as launching the
   /// application, opening details, or quitting. This can be used to close
   /// the application launcher, for example.
   final void Function()? onActionPerformed;
+  final void Function()? onOpened;
+  final void Function()? onClosed;
 
   const DesktopApplicationContextMenu({
     super.key,
     this.entryId,
     this.desktopEntry,
     required this.child,
-    this.onQuit,
-    this.onOpenDetails,
-    this.onPinToDock,
-    this.onUnpinFromDock,
+    this.onQuitAction,
+    this.onOpenDetailsAction,
+    this.onPinToDockAction,
+    this.onUnpinFromDockAction,
     this.onActionPerformed,
+    this.onOpened,
+    this.onClosed,
   }) : assert((entryId != null) ^ (desktopEntry != null),
           "Either entryId or desktopEntry must be provided.");
 
@@ -371,15 +385,19 @@ class DesktopApplicationContextMenu extends StatefulWidget {
     void Function()? onPinToDock,
     void Function()? onUnpinFromDock,
     void Function()? onActionPerformed,
+    void Function()? onOpened,
+    void Function()? onClosed,
   }) {
     return DesktopApplicationContextMenu(
       key: key,
       desktopEntry: entry,
-      onQuit: onQuit,
-      onOpenDetails: onOpenDetails,
-      onPinToDock: onPinToDock,
-      onUnpinFromDock: onUnpinFromDock,
+      onQuitAction: onQuit,
+      onOpenDetailsAction: onOpenDetails,
+      onPinToDockAction: onPinToDock,
+      onUnpinFromDockAction: onUnpinFromDock,
       onActionPerformed: onActionPerformed,
+      onOpened: onOpened,
+      onClosed: onClosed,
       child: child,
     );
   }
@@ -392,6 +410,7 @@ class DesktopApplicationContextMenu extends StatefulWidget {
 class _DesktopApplicationContextMenuState extends State<DesktopApplicationContextMenu> {
   DesktopEntry? _entry;
   List<MenuButton> _actionItems = [];
+  final ValueNotifier<bool> _isOpen = ValueNotifier(false);
 
   @override
   void initState() {
@@ -401,6 +420,12 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
       _entry = widget.desktopEntry;
       _handleEntry(_entry);
     }
+  }
+
+  @override
+  void dispose() {
+    _isOpen.dispose();
+    super.dispose();
   }
 
   @override
@@ -424,58 +449,80 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
     }
 
     final entry = _entry;
-    final hasWindowActions = widget.onOpenDetails != null || widget.onQuit != null;
-    final hasDockActions = widget.onPinToDock != null || widget.onUnpinFromDock != null;
+    final hasWindowActions = widget.onOpenDetailsAction != null || widget.onQuitAction != null;
+    final hasDockActions = widget.onPinToDockAction != null || widget.onUnpinFromDockAction != null;
     if (entry == null && !hasWindowActions && !hasDockActions) {
       return widget.child;
     }
 
     final gpuInfo = entry == null ? null : context.watch<GpuInfoProvider>();
-    return ContextMenu(
-      items: [
-        if (entry != null)
-          MenuButton(
-            onPressed: (_) => _wrapActionCallback(() => _launch(entry)),
-            child: Text("Launch"),
-          ),
-        ..._actionItems,
-        if (entry != null && gpuInfo != null && gpuInfo.hasDiscreteGpu) ...[
-          const MenuDivider(),
-          MenuCheckbox(
-            value: gpuInfo.getUsesDiscreteGpu(entry),
-            onChanged: (_, value) {
-              setState(() => gpuInfo.setUsesDiscreteGpu(entry, value));
-            },
-            autoClose: false,
-            child: const Text('Use Discrete GPU'),
-          ),
-        ],
-        if (entry != null && hasDockActions)
-          const MenuDivider(),
-        if (widget.onPinToDock != null)
-          MenuButton(
-            onPressed: (_) => _wrapActionCallback(() => widget.onPinToDock!()),
-            child: Text('Pin to Dock'),
-          ),
-        if (widget.onUnpinFromDock != null)
-          MenuButton(
-            onPressed: (_) => _wrapActionCallback(() => widget.onUnpinFromDock!()),
-            child: Text('Unpin from Dock'),
-          ),
-        if (entry != null && hasWindowActions)
-          const MenuDivider(),
-        if (widget.onOpenDetails != null)
-          MenuButton(
-            onPressed: (_) => _wrapActionCallback(() => widget.onOpenDetails!()),
-            child: Text('Open Details'),
-          ),
-        if (widget.onQuit != null)
-          MenuButton(
-            onPressed: (_) => _wrapActionCallback(() => widget.onQuit!()),
-            child: Text('Quit'),
-          ),
+    final items = <MenuItem>[
+      if (entry != null)
+        MenuButton(
+          onPressed: (_) => _wrapActionCallback(() => _launch(entry)),
+          child: Text("Launch"),
+        ),
+      ..._actionItems,
+      if (entry != null && gpuInfo != null && gpuInfo.hasDiscreteGpu) ...[
+        const MenuDivider(),
+        MenuCheckbox(
+          value: gpuInfo.getUsesDiscreteGpu(entry),
+          onChanged: (_, value) {
+            setState(() => gpuInfo.setUsesDiscreteGpu(entry, value));
+          },
+          autoClose: false,
+          child: const Text('Use Discrete GPU'),
+        ),
       ],
-      child: widget.child,
+      if (entry != null && hasDockActions)
+        const MenuDivider(),
+      if (widget.onPinToDockAction != null)
+        MenuButton(
+          onPressed: (_) => _wrapActionCallback(() => widget.onPinToDockAction!()),
+          child: Text('Pin to Dock'),
+        ),
+      if (widget.onUnpinFromDockAction != null)
+        MenuButton(
+          onPressed: (_) => _wrapActionCallback(() => widget.onUnpinFromDockAction!()),
+          child: Text('Unpin from Dock'),
+        ),
+      if (entry != null && hasWindowActions)
+        const MenuDivider(),
+      if (widget.onOpenDetailsAction != null)
+        MenuButton(
+          onPressed: (_) => _wrapActionCallback(() => widget.onOpenDetailsAction!()),
+          child: Text('Open Details'),
+        ),
+      if (widget.onQuitAction != null)
+        MenuButton(
+          onPressed: (_) => _wrapActionCallback(() => widget.onQuitAction!()),
+          child: Text('Quit'),
+        ),
+    ];
+
+    return Listener(
+      onPointerDown: (event) {
+        if (event.buttons != kSecondaryMouseButton) return;
+        _isOpen.value = true;
+        showDropdown(
+          context: context,
+          offset: const Offset(0, 10),
+          builder: (context) {
+            return DropdownMenu(
+              children: items,
+            );
+          },
+        ).future.then((_) {
+          _isOpen.value = false;
+          widget.onClosed?.call();
+        });
+        widget.onOpened?.call();
+      },
+      behavior: HitTestBehavior.translucent,
+      child: DesktopApplicationContextMenuScope(
+        isOpen: _isOpen,
+        child: widget.child,
+      ),
     );
   }
 
@@ -506,5 +553,21 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
     } finally {
       widget.onActionPerformed?.call();
     }
+  }
+}
+
+class DesktopApplicationContextMenuScope extends InheritedNotifier<ValueListenable<bool>> {
+  const DesktopApplicationContextMenuScope({
+    super.key,
+    required ValueListenable<bool> isOpen,
+    required super.child,
+  }) : super(notifier: isOpen);
+
+  static bool isOpen(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<DesktopApplicationContextMenuScope>()
+            ?.notifier
+            ?.value ??
+        false;
   }
 }
