@@ -22,14 +22,21 @@ bool get _isBusy => _busyTasks.isNotEmpty;
 
 void displayBusy(Future<void> task) {
   _busyTasks.add(task);
+  update();
 
   task.then(
-    (_) => _busyTasks.remove(task),
+    (_) {
+      _busyTasks.remove(task);
+      update();
+    },
     onError: (Object error, StackTrace stackTrace) {
       _busyTasks.remove(task);
+      update();
     },
   );
+}
 
+void update() {
   if (_globalCursorGateKey.currentState != null) {
     _globalCursorGateKey.currentState!.update();
   }
