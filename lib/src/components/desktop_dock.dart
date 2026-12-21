@@ -55,7 +55,7 @@ class _DesktopDockState extends State<DesktopDock> {
   final GlobalKey _dockContentKey = GlobalKey();
   final _iconKeys = <String, GlobalKey>{};
   VoidCallback? _unregisterTargets;
-  bool _showDock = true;
+  bool _showDock = false;
   bool _hoveringDock = false;
   int  _openContextMenus = 0;
   bool _focusedWindowIntersectsDock = false;
@@ -77,6 +77,7 @@ class _DesktopDockState extends State<DesktopDock> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _bindWindowManager());
+    _scheduleIntersectionRecompute();
   }
 
   @override
