@@ -108,7 +108,8 @@ class _IconRequestViewState extends State<IconRequestView> {
     if (source.pixels != null) {
       return _PixelIcon(
         source: source,
-        fallback: fallback,
+        errorBuilder: (_) => fallback(),
+        placeholderBuilder: (_) => widget.fallback,
         color: widget.color,
       );
     }
@@ -121,6 +122,7 @@ class _IconRequestViewState extends State<IconRequestView> {
             ? ColorFilter.mode(widget.color!, BlendMode.srcIn)
             : null,
         errorBuilder: (_, __, ___) => fallback(),
+        placeholderBuilder: (_) => widget.fallback,
       );
     }
 
@@ -136,12 +138,14 @@ class _IconRequestViewState extends State<IconRequestView> {
 
 class _PixelIcon extends StatefulWidget {
   final ApplicationIconSource source;
-  final Widget Function() fallback;
+  final Widget Function(BuildContext) errorBuilder;
+  final Widget Function(BuildContext) placeholderBuilder;
   final Color? color;
 
   const _PixelIcon({
     required this.source,
-    required this.fallback,
+    required this.errorBuilder,
+    required this.placeholderBuilder,
     this.color,
   });
 
@@ -151,6 +155,7 @@ class _PixelIcon extends StatefulWidget {
 
 class _PixelIconState extends State<_PixelIcon> {
   ui.Image? _image;
+  // ignore: unused_field
   bool _failed = false;
   int _generation = 0;
 
@@ -213,7 +218,13 @@ class _PixelIconState extends State<_PixelIcon> {
   }
 
   @override
-  Widget build(BuildContext context) => _failed
-      ? widget.fallback()
-      : RawImage(image: _image, fit: BoxFit.contain, color: widget.color);
+  Widget build(BuildContext context) {
+    if (_failed) {
+      return widget.errorBuilder(context);
+    }
+    if (_image == null) {
+      return widget.placeholderBuilder(context);
+    }
+    return RawImage(image: _image, fit: BoxFit.contain, color: widget.color);
+  }
 }
