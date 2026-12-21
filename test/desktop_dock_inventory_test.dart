@@ -115,6 +115,22 @@ void main() {
       ),
     ));
 
+    final launcher = find.byKey(const ValueKey('dock-launcher'));
+    final fade = find
+        .ancestor(of: launcher, matching: find.byType(FadeTransition))
+        .first;
+    double opacity() => tester.widget<FadeTransition>(fade).opacity.value;
+    final startY = tester.getCenter(launcher).dy;
+    expect(opacity(), 0);
+    await tester.pump();
+    await tester.pump(shadcn.kDefaultDuration ~/ 2);
+    final halfwayY = tester.getCenter(launcher).dy;
+    expect(halfwayY, lessThan(startY));
+    expect(opacity(), inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(launcher).dy, lessThan(halfwayY));
+    expect(opacity(), 1);
+
     Future<void> event(String method, int id,
         [Map<String, Object> args = const {}]) async {
       final done = Completer<void>();
@@ -207,6 +223,7 @@ void main() {
       child: shadcn.ShadcnApp(
           home: WindowManager(monitorOverlayBuilder: (_, __) => dock)),
     ));
+    await tester.pumpAndSettle();
 
     Future<void> event(String method, int id,
         [Map<String, Object> data = const {}]) async {
