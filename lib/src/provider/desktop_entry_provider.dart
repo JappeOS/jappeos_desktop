@@ -45,8 +45,9 @@ class DesktopEntryProvider extends ChangeNotifier {
   StreamSubscription<int>? _themeChanges;
 
   DesktopEntryProvider({Iterable<String> priorityIds = const []}) {
-    displayBusy(_readyCompleter.future.timeout(const Duration(seconds: 60)));
     _themeLoadingFuture = _loadThemes();
+    displayBusy(_readyCompleter.future.timeout(const Duration(seconds: 60)));
+    displayBusy(_themeLoadingFuture.timeout(const Duration(seconds: 60)));
     _watcher = InstalledDesktopFilesWatcher(
       priorityIds: priorityIds,
       onPriority: (entries) {
@@ -130,7 +131,13 @@ class DesktopEntryProvider extends ChangeNotifier {
       },
     );
 
-    displayBusy(launchFuture);
+    displayBusy(
+      Future.wait([
+        launchFuture,
+        Future.delayed(const Duration(milliseconds: 500)),
+      ], eagerError: true),
+    );
+
     return launchFuture;
   }
 
@@ -343,6 +350,7 @@ class InstalledDesktopFilesWatcher {
     final completer = Completer<void>();
 
     _refreshFuture = completer.future;
+    displayBusy(_refreshFuture!);
 
     unawaited(_drainRefreshes(completer));
 
