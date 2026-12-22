@@ -8,22 +8,34 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
 
     inline auto ws = " \t\n\r\f\v";
 
-    // trim from end of string (right)
-    inline std::string& rtrim(std::string s, const char* t = ws)
+    // Trim from end of string (right)
+    inline std::string& rtrim(std::string& s, const char* t = ws)
     {
-        s.erase(s.find_last_not_of(t) + 1);
+        const auto pos = s.find_last_not_of(t);
+
+        if (pos == std::string::npos)
+            s.clear();
+        else
+            s.erase(pos + 1);
+
         return s;
     }
 
-    // trim from beginning of string (left)
-    inline std::string& ltrim(std::string s, const char* t = ws)
+    // Trim from beginning of string (left)
+    inline std::string& ltrim(std::string& s, const char* t = ws)
     {
-        s.erase(0, s.find_first_not_of(t));
+        const auto pos = s.find_first_not_of(t);
+
+        if (pos == std::string::npos)
+            s.clear();
+        else
+            s.erase(0, pos);
+
         return s;
     }
 
-    // trim from both ends of string (right then left)
-    inline std::string& trim(const std::string &s, const char* t = ws)
+    // Trim from both ends
+    inline std::string& trim(std::string& s, const char* t = ws)
     {
         return ltrim(rtrim(s, t), t);
     }
