@@ -90,7 +90,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('cached launcher icon has no generic-icon frame when recreated',
+  testWidgets('cached launcher pixels show the fallback until decoded',
       (tester) async {
     final service = ApplicationIconService((_) async => null);
     final application = app(1);
@@ -100,14 +100,13 @@ void main() {
             data: const MediaQueryData(devicePixelRatio: 1),
             child: ApplicationIcon(
                 application: application, service: service, size: 48)));
-    await tester.pumpWidget(host());
-    expect(find.byType(Icon), findsNothing);
-    expect(find.byType(RawImage), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpWidget(host());
-    expect(find.byType(Icon), findsNothing);
-    expect(find.byType(RawImage), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    for (var mount = 0; mount < 2; mount++) {
+      await tester.pumpWidget(host());
+      expect(find.byType(Icon), findsOneWidget);
+      await waitForPixels(tester);
+      expect(find.byType(Icon), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets(
@@ -123,8 +122,10 @@ void main() {
     await tester
         .pumpWidget(host(app(1, viewId: 2, groupId: 'other', name: 'pending')));
     expect(find.byType(RawImage), findsNothing);
-    expect(find.byType(Icon), findsNothing);
+    expect(find.byType(Icon), findsOneWidget);
     pending.complete(null);
+    await waitForPixels(tester);
+    expect(find.byType(Icon), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -153,9 +154,14 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final broken = File('${dir.path}/bad.png')..writeAsBytesSync([1, 2, 3]);
     final service = ApplicationIconService((_) async => broken);
+    final application = app(1, name: 'broken');
+    await tester.runAsync(() => service.sources(application,
+        size: 48, dpr: tester.view.devicePixelRatio));
     await tester.pumpWidget(MaterialApp(
         home: ApplicationIcon(
-            application: app(1, name: 'broken'), service: service, size: 48)));
+            application: application, service: service, size: 48)));
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.byType(Icon), findsOneWidget);
     for (var attempt = 0; attempt < 10; attempt++) {
       await tester.runAsync(() async {
         await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -169,6 +175,7 @@ void main() {
     }
     final images = tester.widgetList<RawImage>(find.byType(RawImage));
     expect(images.any((image) => image.image?.width == 1), isTrue);
+    expect(find.byType(Icon), findsNothing);
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);
   });
