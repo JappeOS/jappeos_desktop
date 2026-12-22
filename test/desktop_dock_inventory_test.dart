@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:freedesktop_desktop_entry/freedesktop_desktop_entry.dart';
 import 'package:jappeos_desktop/src/provider/dock_provider.dart';
@@ -21,11 +22,15 @@ import 'package:jappeos_desktop/src/provider/application_resolver.dart';
 import 'package:jappeos_desktop/src/provider/desktop_entry_provider.dart';
 
 class _Catalog extends ChangeNotifier implements DesktopEntryProvider {
+  static final appIds = List.generate(28, (i) => 'app$i.desktop');
   @override
   final icons = ApplicationIconService((_) async => null);
 
   @override
   final resolver = ApplicationResolver({
+    for (final id in appIds)
+      id: DesktopEntry.parse(
+          '[Desktop Entry]\nType=Application\nName=$id\nExec=app\n'),
     'firefox.desktop': DesktopEntry.parse(
         '[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox\n'),
   });
@@ -84,6 +89,91 @@ void main() {
     pins.unpin('browser.desktop');
     expect(DockProvider(file).ids, ['missing.desktop', 'editor.desktop']);
   });
+
+  testWidgets('a crowded dock scrolls only its apps and updates both edges',
+      (tester) async {
+    final ids = _Catalog.appIds;
+    file.writeAsStringSync(jsonEncode(ids));
+    final pins = DockProvider(file);
+    final catalog = _Catalog();
+    final menu = DesktopMenuController();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DesktopEntryProvider>.value(value: catalog),
+        ChangeNotifierProvider<DockProvider>.value(value: pins),
+        ChangeNotifierProvider<GpuInfoProvider>.value(value: _Gpu()),
+      ],
+      child: shadcn.ShadcnApp(
+        home: shadcn.SortableLayer(
+          child: WindowManager(
+            monitorOverlayBuilder: (_, __) => DesktopDock(
+              registry: DesktopMenuRegistry(),
+              menuController: menu,
+              autoHide: false,
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final launcher = find.byKey(const ValueKey('dock-launcher'));
+    final left = find.byKey(const ValueKey('dock-scroll-left'));
+    final right = find.byKey(const ValueKey('dock-scroll-right'));
+    final apps = find.byType(ApplicationIcon);
+    final origin = tester.getCenter(launcher);
+    final start = tester.getCenter(apps.first);
+    expect(apps, findsNWidgets(ids.length));
+    expect(origin.dx, greaterThan(0));
+    expect(left, findsNothing);
+    expect(right, findsOneWidget);
+    expect(tester.getRect(right).right, lessThanOrEqualTo(800));
+
+    await tester.tap(right);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(launcher), origin);
+    expect(tester.getCenter(apps.first).dx, lessThan(start.dx));
+    expect(left, findsOneWidget);
+    expect(right, findsOneWidget);
+
+    await tester.sendEventToBinding(const PointerScrollEvent(
+      position: Offset(400, 560),
+      scrollDelta: Offset(0, 3000),
+    ));
+    await tester.pumpAndSettle();
+    expect(left, findsOneWidget);
+    expect(right, findsNothing);
+    expect(tester.getRect(apps.last).right, lessThanOrEqualTo(800));
+    await tester.tap(left);
+    await tester.pumpAndSettle();
+    expect(right, findsOneWidget);
+
+    final originalSize = tester.view.physicalSize;
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.view.physicalSize =
+        Size(2400 * tester.view.devicePixelRatio, originalSize.height);
+    await tester.pumpAndSettle();
+    expect(left, findsNothing);
+    expect(right, findsNothing);
+    tester.view.physicalSize = originalSize;
+    await tester.pumpAndSettle();
+    expect(left, findsNothing);
+    expect(right, findsOneWidget);
+    expect(tester.getCenter(apps.first), start);
+
+    for (final id in ids.skip(2)) {
+      pins.unpin(id);
+    }
+    await tester.pumpAndSettle();
+    expect(left, findsNothing);
+    expect(right, findsNothing);
+    expect(tester.getCenter(launcher).dx, greaterThan(origin.dx));
+    expect(tester.getCenter(apps.first).dx, closeTo(400, 1));
+    await tester.pumpWidget(const SizedBox());
+    JdwmBackendSession.shared.dispose();
+    menu.dispose();
+    catalog.dispose();
+    pins.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('dock reacts during a window drag and keeps its minimize targets',
       (tester) async {

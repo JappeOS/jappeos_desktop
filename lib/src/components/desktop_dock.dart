@@ -17,7 +17,7 @@
 // ignore_for_file: library_private_types_in_public_api
 
 import 'package:flutter/foundation.dart' show listEquals;
-
+import 'package:flutter/gestures.dart';
 import 'package:jdwm/jdwm.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
@@ -53,11 +53,12 @@ class _DesktopDockState extends State<DesktopDock> {
 
   final GlobalKey _dockShownKey = GlobalKey();
   final GlobalKey _dockContentKey = GlobalKey();
+  final _viewportKey = GlobalKey();
   final _iconKeys = <String, GlobalKey>{};
   VoidCallback? _unregisterTargets;
   bool _showDock = false;
   bool _hoveringDock = false;
-  int  _openContextMenus = 0;
+  int _openContextMenus = 0;
   bool _focusedWindowIntersectsDock = false;
   bool _intersectionRecomputeScheduled = false;
   WindowManagerState? _observedWm;
@@ -388,7 +389,15 @@ class _DesktopDockState extends State<DesktopDock> {
     final content = _readRenderBounds(_dockContentKey);
     final icon = _readRenderBounds(key);
     if (slot == null || content == null || icon == null) return null;
-    return icon.shift(slot.topLeft - content.topLeft);
+
+    // Offscreen groups minimize toward the nearest visible edge.
+    final viewport = _readRenderBounds(_viewportKey);
+    if (viewport == null) return null;
+
+    final width = icon.width.clamp(0.0, viewport.width);
+    final left = icon.left.clamp(viewport.left, viewport.right - width);
+    return Rect.fromLTWH(left, icon.top, width, icon.height)
+        .shift(slot.topLeft - content.topLeft);
   }
 
   Rect? _readRenderBounds(GlobalKey key) {
@@ -457,8 +466,7 @@ class _DesktopDockState extends State<DesktopDock> {
     if (!mounted) {
       return;
     }
-    final shouldShow =
-        !widget.autoHide ||
+    final shouldShow = !widget.autoHide ||
         !_focusedWindowIntersectsDock ||
         _hoveringDock ||
         _openContextMenus > 0;
@@ -518,61 +526,67 @@ class _DesktopDockState extends State<DesktopDock> {
         ),
       ),
       if (_order.isNotEmpty)
-        SortableDropFallback<String>(
-          onAccept: (item) => _moveGroup(item),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: pad,
-            children: [
-              for (final group in _order)
-                Sortable<String>(
-                  key: _iconKeys.putIfAbsent(group.data, GlobalKey.new),
-                  data: group,
-                  onAcceptLeft: (item) => _moveGroup(item, target: group),
-                  onAcceptRight: (item) =>
-                      _moveGroup(item, target: group, after: true),
-                  child: ValueListenableBuilder<DockEntry>(
-                    valueListenable: _groups[group.data]!,
-                    builder: (_, entry, __) {
-                      final id = entry.application?.desktopId;
-                      final pinned = _pinnedApps.containsKey(group.data);
-                      return DesktopApplicationContextMenu(
-                        key: ValueKey<String>("dock-app-${entry.item!}"),
-                        entryId: entry.application?.desktopId ?? entry.item!,
-                        onOpenDetailsAction: () {
-                          // TODO
+        Flexible(
+          child: _DockScroller(
+            key: _viewportKey,
+            child: SortableDropFallback<String>(
+              onAccept: (item) => _moveGroup(item),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: pad,
+                children: [
+                  for (final group in _order)
+                    Sortable<String>(
+                      key: _iconKeys.putIfAbsent(group.data, GlobalKey.new),
+                      data: group,
+                      onAcceptLeft: (item) => _moveGroup(item, target: group),
+                      onAcceptRight: (item) =>
+                          _moveGroup(item, target: group, after: true),
+                      child: ValueListenableBuilder<DockEntry>(
+                        valueListenable: _groups[group.data]!,
+                        builder: (_, entry, __) {
+                          final id = entry.application?.desktopId;
+                          final pinned = _pinnedApps.containsKey(group.data);
+                          return DesktopApplicationContextMenu(
+                            key: ValueKey<String>("dock-app-${entry.item!}"),
+                            entryId:
+                                entry.application?.desktopId ?? entry.item!,
+                            onOpenDetailsAction: () {
+                              // TODO
+                            },
+                            onQuitAction: entry.onQuit,
+                            onPinToDockAction: id == null || pinned
+                                ? null
+                                : () {
+                                    final following =
+                                        _order.skip(_order.indexOf(group) + 1);
+                                    final nextPin = following
+                                        .map((item) =>
+                                            _pinnedApps[item.data]?.desktopId)
+                                        .whereType<String>()
+                                        .firstOrNull;
+                                    _pins.pin(id, before: nextPin);
+                                  },
+                            onUnpinFromDockAction: pinned && id != null
+                                ? () => _pins.unpin(id)
+                                : null,
+                            onOpened: () => _contextMenu(true),
+                            onClosed: () => _contextMenu(false),
+                            child: DesktopApplicationItem.icon(
+                              sizeFactor: 0.75,
+                              borderRadius: itemRad,
+                              entry: entry.item!,
+                              application: entry.application,
+                              itemState: entry.state,
+                              onPressed: entry.onPressed,
+                            ),
+                          );
                         },
-                        onQuitAction: entry.onQuit,
-                        onPinToDockAction: id == null || pinned
-                            ? null
-                            : () {
-                                final following =
-                                    _order.skip(_order.indexOf(group) + 1);
-                                final nextPin = following
-                                    .map((item) =>
-                                        _pinnedApps[item.data]?.desktopId)
-                                    .whereType<String>()
-                                    .firstOrNull;
-                                _pins.pin(id, before: nextPin);
-                              },
-                        onUnpinFromDockAction: pinned && id != null
-                            ? () => _pins.unpin(id)
-                            : null,
-                        onOpened: () => _contextMenu(true),
-                        onClosed: () => _contextMenu(false),
-                        child: DesktopApplicationItem.icon(
-                          sizeFactor: 0.75,
-                          borderRadius: itemRad,
-                          entry: entry.item!,
-                          application: entry.application,
-                          itemState: entry.state,
-                          onPressed: entry.onPressed,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
     ];
@@ -592,39 +606,38 @@ class _DesktopDockState extends State<DesktopDock> {
                 onEnter: (_) => _hover(true),
                 onExit: (_) => _hover(false),
                 child: Padding(
-                  padding: EdgeInsets.only(bottom: 4 * theme.scaling),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        key: _dockShownKey,
-                        child: AnimatedSlide(
+                  padding: EdgeInsets.only(
+                      left: pad, right: pad, bottom: 4 * theme.scaling),
+                  child: Center(
+                    heightFactor: 1,
+                    child: SizedBox(
+                      key: _dockShownKey,
+                      child: AnimatedSlide(
+                        duration: _kAnimDuration,
+                        curve: Curves.easeOutCubic,
+                        offset: _showDock ? Offset.zero : const Offset(0, 1),
+                        child: AnimatedOpacity(
                           duration: _kAnimDuration,
-                          curve: Curves.easeOutCubic,
-                          offset: _showDock ? Offset.zero : const Offset(0, 1),
-                          child: AnimatedOpacity(
-                            duration: _kAnimDuration,
-                            opacity: _showDock ? 1 : 0,
-                            child: DesktopOverlayContainer(
-                              key: _dockContentKey,
-                              increasedBorderRadius: true,
-                              padding: EdgeInsets.all(pad),
-                              child: AnimatedSize(
-                                duration: _kAnimDuration,
-                                child: MouseRegion(
-                                  opaque: true,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    spacing: pad,
-                                    children: dockWidgets,
-                                  ),
+                          opacity: _showDock ? 1 : 0,
+                          child: DesktopOverlayContainer(
+                            key: _dockContentKey,
+                            increasedBorderRadius: true,
+                            padding: EdgeInsets.all(pad),
+                            child: AnimatedSize(
+                              duration: _kAnimDuration,
+                              child: MouseRegion(
+                                opaque: true,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: pad,
+                                  children: dockWidgets,
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -656,6 +669,138 @@ class _DesktopDockState extends State<DesktopDock> {
       _openContextMenus--;
     }
     _refreshDockVisibility();
+  }
+}
+
+class _DockScroller extends StatefulWidget {
+  final Widget child;
+
+  const _DockScroller({super.key, required this.child});
+
+  @override
+  State<_DockScroller> createState() => _DockScrollerState();
+}
+
+class _DockScrollerState extends State<_DockScroller> {
+  final _controller = ScrollController(keepScrollOffset: false);
+  bool _before = false;
+  bool _after = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_updateEdges);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _updateEdges() {
+    final position = _controller.position;
+    final before = position.extentBefore > 0;
+    final after = position.extentAfter > 0;
+    if (before == _before && after == _after) return;
+    setState(() {
+      _before = before;
+      _after = after;
+    });
+  }
+
+  void _onSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    if (event.scrollDelta.dy > 0 ? !_after : !_before) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      _controller.position.pointerScroll(event.scrollDelta.dy);
+    });
+  }
+
+  void _page(bool forward) {
+    final position = _controller.position;
+
+    // Leave an overlap so icons underneath the arrows become fully visible.
+    final step = position.viewportDimension * 0.75;
+    final target = position.pixels + (forward ? step : -step);
+    _controller.animateTo(
+      target
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble(),
+      duration: kDefaultDuration,
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = Theme.of(context).scaling;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final left = rtl ? _after : _before;
+    final right = rtl ? _before : _after;
+
+    Widget arrow(bool isLeft) => Positioned(
+      left: isLeft ? 0 : null,
+      right: isLeft ? null : 0,
+      child: IconButton.secondary(
+        key: ValueKey(isLeft ? 'dock-scroll-left' : 'dock-scroll-right'),
+        shape: ButtonShape.circle,
+        density: ButtonDensity.iconDense,
+        icon: Icon(
+          isLeft ? Icons.chevron_left : Icons.chevron_right,
+          size: 16 * scale,
+          textDirection: TextDirection.ltr,
+          semanticLabel: isLeft ? 'Scroll dock left' : 'Scroll dock right',
+        ),
+        onPressed: () => _page(isLeft == rtl),
+      ),
+    );
+
+    return Listener(
+      onPointerSignal: _onSignal,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) {
+              final fade = (44 * scale / bounds.width).clamp(0.0, 0.5);
+              return LinearGradient(
+                colors: [
+                  left ? Colors.transparent : Colors.black,
+                  Colors.black,
+                  Colors.black,
+                  right ? Colors.transparent : Colors.black,
+                ],
+                stops: [0, fade, 1 - fade, 1],
+              ).createShader(bounds);
+            },
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: (notification) {
+                if (notification.depth == 0) _updateEdges();
+                return false;
+              },
+              child: ScrollConfiguration(
+                behavior:
+                    ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                child: ScrollableSortableLayer(
+                  controller: _controller,
+                  child: SingleChildScrollView(
+                    controller: _controller,
+                    scrollDirection: Axis.horizontal,
+                    child: widget.child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (left)
+            arrow(true),
+          if (right)
+            arrow(false),
+        ],
+      ),
+    );
   }
 }
 
