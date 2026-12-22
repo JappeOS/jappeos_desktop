@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 
 namespace JappeStudios::JappeOS::DesktopSettingsd
 {
@@ -9,7 +10,7 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
     inline auto ws = " \t\n\r\f\v";
 
     // Trim from end of string (right)
-    inline std::string& rtrim(std::string& s, const char* t = ws)
+    inline std::string rtrim(std::string s, const char* t = ws)
     {
         const auto pos = s.find_last_not_of(t);
 
@@ -22,7 +23,7 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
     }
 
     // Trim from beginning of string (left)
-    inline std::string& ltrim(std::string& s, const char* t = ws)
+    inline std::string ltrim(std::string s, const char* t = ws)
     {
         const auto pos = s.find_first_not_of(t);
 
@@ -35,8 +36,8 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
     }
 
     // Trim from both ends
-    inline std::string& trim(std::string& s, const char* t = ws)
+    inline std::string trim(std::string s, const char* t = ws)
     {
-        return ltrim(rtrim(s, t), t);
+        return ltrim(rtrim(std::move(s), t), t);
     }
 }

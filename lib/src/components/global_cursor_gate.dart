@@ -16,51 +16,38 @@
 
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
-final GlobalKey<_GlobalCursorGateState> _globalCursorGateKey = GlobalKey();
-final Set<Future<void>> _busyTasks = {};
-bool get _isBusy => _busyTasks.isNotEmpty;
+final _busyTasks = <Future<void>>{};
+final _busy = ValueNotifier(false);
 
+/// Tasks can start before the shell mounts and finish in any order.
 void displayBusy(Future<void> task) {
-  _busyTasks.add(task);
-  update();
+  if (!_busyTasks.add(task)) return;
+  _busy.value = true;
 
-  task.then(
-    (_) {
-      _busyTasks.remove(task);
-      update();
-    },
-    onError: (Object error, StackTrace stackTrace) {
-      _busyTasks.remove(task);
-      update();
-    },
-  );
-}
-
-void update() {
-  if (_globalCursorGateKey.currentState != null) {
-    _globalCursorGateKey.currentState!.update();
+  void finish() {
+    _busyTasks.remove(task);
+    _busy.value = _busyTasks.isNotEmpty;
   }
+
+  task.then<void>((_) => finish(), onError: (Object error) => finish());
 }
 
-class GlobalCursorGate extends StatefulWidget {
+class GlobalCursorGate extends StatelessWidget {
   final Widget child;
 
-  GlobalCursorGate({required this.child}) : super(key: _globalCursorGateKey);
-
-  @override
-  State<GlobalCursorGate> createState() => _GlobalCursorGateState();
-}
-
-class _GlobalCursorGateState extends State<GlobalCursorGate> {
-  void update() { if (mounted) setState(() {}); }
+  const GlobalCursorGate({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
-    if (!_isBusy) return widget.child;
-    return MouseRegion(
-      opaque: false,
-      cursor: SystemMouseCursors.progress,
-      child: widget.child,
+    // Keep the entire shell mounted when only the cursor changes.
+    return ValueListenableBuilder<bool>(
+      valueListenable: _busy,
+      child: child,
+      builder: (_, busy, shell) => MouseRegion(
+        opaque: false,
+        cursor: busy ? SystemMouseCursors.progress : MouseCursor.defer,
+        child: shell,
+      ),
     );
   }
 }

@@ -518,63 +518,61 @@ class _DesktopDockState extends State<DesktopDock> {
         ),
       ),
       if (_order.isNotEmpty)
-        SortableLayer(
-          child: SortableDropFallback<String>(
-            onAccept: (item) => _moveGroup(item),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: pad,
-              children: [
-                for (final group in _order)
-                  Sortable<String>(
-                    key: _iconKeys.putIfAbsent(group.data, GlobalKey.new),
-                    data: group,
-                    onAcceptLeft: (item) => _moveGroup(item, target: group),
-                    onAcceptRight: (item) =>
-                        _moveGroup(item, target: group, after: true),
-                    child: ValueListenableBuilder<DockEntry>(
-                      valueListenable: _groups[group.data]!,
-                      builder: (_, entry, __) {
-                        final id = entry.application?.desktopId;
-                        final pinned = _pinnedApps.containsKey(group.data);
-                        return DesktopApplicationContextMenu(
-                          key: ValueKey<String>("dock-app-${entry.item!}"),
-                          entryId: entry.application?.desktopId ?? entry.item!,
-                          onOpenDetailsAction: () {
-                            // TODO
-                          },
-                          onQuitAction: entry.onQuit,
-                          onPinToDockAction: id == null || pinned
-                              ? null
-                              : () {
-                                  final following =
-                                      _order.skip(_order.indexOf(group) + 1);
-                                  final nextPin = following
-                                      .map((item) =>
-                                          _pinnedApps[item.data]?.desktopId)
-                                      .whereType<String>()
-                                      .firstOrNull;
-                                  _pins.pin(id, before: nextPin);
-                                },
-                          onUnpinFromDockAction: pinned && id != null
-                              ? () => _pins.unpin(id)
-                              : null,
-                          onOpened: () => _contextMenu(true),
-                          onClosed: () => _contextMenu(false),
-                          child: DesktopApplicationItem.icon(
-                            sizeFactor: 0.75,
-                            borderRadius: itemRad,
-                            entry: entry.item!,
-                            application: entry.application,
-                            itemState: entry.state,
-                            onPressed: entry.onPressed,
-                          ),
-                        );
-                      },
-                    ),
+        SortableDropFallback<String>(
+          onAccept: (item) => _moveGroup(item),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: pad,
+            children: [
+              for (final group in _order)
+                Sortable<String>(
+                  key: _iconKeys.putIfAbsent(group.data, GlobalKey.new),
+                  data: group,
+                  onAcceptLeft: (item) => _moveGroup(item, target: group),
+                  onAcceptRight: (item) =>
+                      _moveGroup(item, target: group, after: true),
+                  child: ValueListenableBuilder<DockEntry>(
+                    valueListenable: _groups[group.data]!,
+                    builder: (_, entry, __) {
+                      final id = entry.application?.desktopId;
+                      final pinned = _pinnedApps.containsKey(group.data);
+                      return DesktopApplicationContextMenu(
+                        key: ValueKey<String>("dock-app-${entry.item!}"),
+                        entryId: entry.application?.desktopId ?? entry.item!,
+                        onOpenDetailsAction: () {
+                          // TODO
+                        },
+                        onQuitAction: entry.onQuit,
+                        onPinToDockAction: id == null || pinned
+                            ? null
+                            : () {
+                                final following =
+                                    _order.skip(_order.indexOf(group) + 1);
+                                final nextPin = following
+                                    .map((item) =>
+                                        _pinnedApps[item.data]?.desktopId)
+                                    .whereType<String>()
+                                    .firstOrNull;
+                                _pins.pin(id, before: nextPin);
+                              },
+                        onUnpinFromDockAction: pinned && id != null
+                            ? () => _pins.unpin(id)
+                            : null,
+                        onOpened: () => _contextMenu(true),
+                        onClosed: () => _contextMenu(false),
+                        child: DesktopApplicationItem.icon(
+                          sizeFactor: 0.75,
+                          borderRadius: itemRad,
+                          entry: entry.item!,
+                          application: entry.application,
+                          itemState: entry.state,
+                          onPressed: entry.onPressed,
+                        ),
+                      );
+                    },
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
     ];
