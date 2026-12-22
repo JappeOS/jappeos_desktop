@@ -30,6 +30,7 @@ import '../provider/dock_provider.dart';
 import '../provider/application_resolver.dart';
 import 'desktop_application_item.dart';
 import 'desktop_container.dart';
+import 'desktop_panel_visibility.dart';
 
 /// The dock that shows pinned and open apps.
 class DesktopDock extends StatefulWidget {
@@ -612,26 +613,21 @@ class _DesktopDockState extends State<DesktopDock> {
                     heightFactor: 1,
                     child: SizedBox(
                       key: _dockShownKey,
-                      child: AnimatedSlide(
-                        duration: _kAnimDuration,
-                        curve: Curves.easeOutCubic,
-                        offset: _showDock ? Offset.zero : const Offset(0, 1),
-                        child: AnimatedOpacity(
-                          duration: _kAnimDuration,
-                          opacity: _showDock ? 1 : 0,
-                          child: DesktopOverlayContainer(
-                            key: _dockContentKey,
-                            increasedBorderRadius: true,
-                            padding: EdgeInsets.all(pad),
-                            child: AnimatedSize(
-                              duration: _kAnimDuration,
-                              child: MouseRegion(
-                                opaque: true,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: pad,
-                                  children: dockWidgets,
-                                ),
+                      child: DesktopPanelTransition(
+                        visible: _showDock,
+                        hiddenOffset: const Offset(0, 1),
+                        child: DesktopOverlayContainer(
+                          key: _dockContentKey,
+                          increasedBorderRadius: true,
+                          padding: EdgeInsets.all(pad),
+                          child: AnimatedSize(
+                            duration: _kAnimDuration,
+                            child: MouseRegion(
+                              opaque: true,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: pad,
+                                children: dockWidgets,
                               ),
                             ),
                           ),

@@ -16,8 +16,6 @@
 
 // ignore_for_file: library_private_types_in_public_api
 
-import 'dart:ui';
-
 import 'package:jappeos_desktop_base/jappeos_desktop_base.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 import 'package:shadcn_flutter/shadcn_flutter_extension.dart';
@@ -43,12 +41,21 @@ class DesktopTopBarNew extends StatelessWidget {
   Widget _button(BuildContext context, DesktopMenuEntry entry) {
     return ListenableBuilder(
       listenable: entry,
-      builder: (_, __) {
+      builder: (buttonContext, _) {
         return DTopbarButtonNew(
           //tooltip: entry.label, TODO
           isSelected: entry.isOpen,
           shortcut: entry.shortcut,
-          onPressed: (offset) => entry.toggle(menuController, offset),
+          onPressed: () {
+            // Menus use monitor-local coordinates. Measure on activation so a
+            // shortcut works even while the bar is translated offscreen.
+            final button = buttonContext.findRenderObject() as RenderBox;
+            final anchor = button.localToGlobal(
+              Offset(button.size.width / 2, 0),
+              ancestor: context.findRenderObject(),
+            );
+            entry.toggle(menuController, anchor);
+          },
           children: entry.buildIcon(context),
         );
       },
@@ -58,46 +65,41 @@ class DesktopTopBarNew extends StatelessWidget {
   List<Widget> _createLeftSide(BuildContext context) {
     return registry.entries
         .where((e) => e.type == DesktopMenuEntryType.launcher)
-        .map((entry) => _button(context, entry)).toList();
+        .map((entry) => _button(context, entry))
+        .toList();
   }
 
   List<Widget> _createRightSide(BuildContext context) {
     return registry.entries
         .where((e) => e.type == DesktopMenuEntryType.tray)
-        .map((entry) => _button(context, entry)).toList();
+        .map((entry) => _button(context, entry))
+        .toList();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      height: DSKTP_UI_LAYER_TOPBAR_HEIGHT,
-      child: DesktopBlurContainer(
-        enableOpacity: DSKTP_UI_LAYER_TOPBAR_TRANSPARENCY_ENABLE,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ..._createLeftSide(context),
-            const Spacer(),
-            ..._createRightSide(context),
-          ],
-        ),
+    return DesktopBlurContainer(
+      enableOpacity: DSKTP_UI_LAYER_TOPBAR_TRANSPARENCY_ENABLE,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ..._createLeftSide(context),
+          const Spacer(),
+          ..._createRightSide(context),
+        ],
       ),
     );
   }
 }
 
-/// A topbar button that captures the global position of the button and is used
-/// to open a desktop menu.
+/// A menu button whose shortcut stays active while the bar is hidden.
 class DTopbarButtonNew extends StatefulWidget {
   final String? title;
   final bool isSelected;
   final List<Widget> children;
   final AlignmentGeometry alignment;
   final LogicalKeySet? shortcut;
-  final void Function(Offset)? onPressed;
+  final VoidCallback? onPressed;
 
   const DTopbarButtonNew({
     super.key,
@@ -106,7 +108,7 @@ class DTopbarButtonNew extends StatefulWidget {
     this.children = const [],
     this.alignment = Alignment.center,
     this.shortcut,
-    this.onPressed
+    this.onPressed,
   });
 
   @override
@@ -118,7 +120,6 @@ class _DTopbarButtonNewState extends State<DTopbarButtonNew> {
   static const double _kHeight = 26;
 
   GlobalKeybindService? _keybinds;
-  Offset _globalPosition = Offset.zero;
   LogicalKeySet? _registeredShortcut;
 
   bool _hovering = false;
@@ -140,18 +141,19 @@ class _DTopbarButtonNewState extends State<DTopbarButtonNew> {
   }
 
   void _updateKeybindRegistration() {
-    _keybinds = GlobalKeybindScope.of(context);
-
-    // Unregister the old shortcut if it changed or was removed
-    if (_registeredShortcut != null) {
-      _keybinds!.unregister(_registeredShortcut!, _handleKeybind);
-      _registeredShortcut = null;
+    final shortcut = widget.shortcut;
+    final service = shortcut == null ? null : GlobalKeybindScope.of(context);
+    if (identical(service, _keybinds) && shortcut == _registeredShortcut) {
+      return;
     }
 
-    // Register the new one
-    if (widget.shortcut != null) {
-      _keybinds!.register(widget.shortcut!, _handleKeybind);
-      _registeredShortcut = widget.shortcut;
+    if (_registeredShortcut != null) {
+      _keybinds!.unregister(_registeredShortcut!, _handleKeybind);
+    }
+    _keybinds = service;
+    _registeredShortcut = shortcut;
+    if (shortcut != null) {
+      service!.register(shortcut, _handleKeybind);
     }
   }
 
@@ -164,10 +166,7 @@ class _DTopbarButtonNewState extends State<DTopbarButtonNew> {
   }
 
   bool _handleKeybind() {
-    setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      widget.onPressed?.call(_globalPosition);
-    });
+    widget.onPressed?.call();
     return true;
   }
 
@@ -175,49 +174,33 @@ class _DTopbarButtonNewState extends State<DTopbarButtonNew> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Align(
-      child: Builder(
-        builder: (context) {
-          // Use a post frame callback to ensure the widget has been laid out
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            final renderBox = context.findRenderObject() as RenderBox;
-            final global = renderBox.localToGlobal(Offset.zero);
-            _globalPosition = Offset(
-              global.dx + renderBox.size.width / 2,
-              global.dy,
-            );
-          });
-
-          return MouseRegion(
-            onEnter: (value) => setState(() {
-              _hovering = true;
-            }),
-            onExit: (value) => setState(() {
-              _hovering = false;
-            }),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                widget.onPressed?.call(_globalPosition);
-              },
-              child: _buildContainer(
-                theme,
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: 12 * theme.scaling,
-                  ),
-                  child: IconTheme(
-                    data: IconTheme.of(context).copyWith(size: _kIconSize),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 12 * theme.scaling,
-                      children: widget.children,
-                    ),
-                  ),
+      child: MouseRegion(
+        onEnter: (value) => setState(() {
+          _hovering = true;
+        }),
+        onExit: (value) => setState(() {
+          _hovering = false;
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: _buildContainer(
+            theme,
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 12 * theme.scaling,
+              ),
+              child: IconTheme(
+                data: IconTheme.of(context).copyWith(size: _kIconSize),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 12 * theme.scaling,
+                  children: widget.children,
                 ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }

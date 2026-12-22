@@ -263,7 +263,8 @@ class DesktopState extends State<Desktop> {
         child: DesktopPanelVisibility(
           monitorId: monitor.id,
           menuController: _menuController,
-          child: Stack(children: [_buildDock(), _buildTopBar()]),
+          dock: _buildDock(),
+          topBar: _buildTopBar(),
         ),
       ),
       DesktopNotificationArea(),
