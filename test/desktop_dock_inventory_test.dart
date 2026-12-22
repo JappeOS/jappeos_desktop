@@ -11,6 +11,7 @@ import 'package:jdwm/jdwm.dart';
 import 'package:jdwm/src/ui/common/window_motion.dart';
 import 'package:provider/provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
+import 'package:jappeos_desktop/src/components/application_icon.dart';
 import 'package:jappeos_desktop/src/components/desktop_application_item.dart';
 import 'package:jappeos_desktop/src/components/desktop_dock.dart';
 import 'package:jappeos_desktop/src/desktop_menu_manager/desktop_menu_controller.dart';
@@ -101,7 +102,8 @@ void main() {
         ChangeNotifierProvider<GpuInfoProvider>.value(value: _Gpu()),
       ],
       child: shadcn.ShadcnApp(
-        home: WindowManager(
+        home: shadcn.SortableLayer(
+            child: WindowManager(
           key: manager,
           monitorOverlayBuilder: (_, __) => ValueListenableBuilder<bool>(
             valueListenable: autoHide,
@@ -111,7 +113,7 @@ void main() {
               autoHide: hide,
             ),
           ),
-        ),
+        )),
       ),
     ));
 
@@ -221,7 +223,8 @@ void main() {
         ChangeNotifierProvider<GpuInfoProvider>.value(value: _Gpu()),
       ],
       child: shadcn.ShadcnApp(
-          home: WindowManager(monitorOverlayBuilder: (_, __) => dock)),
+          home: shadcn.SortableLayer(
+              child: WindowManager(monitorOverlayBuilder: (_, __) => dock))),
     ));
     await tester.pumpAndSettle();
 
@@ -329,11 +332,15 @@ void main() {
     expect(tester.widget<DesktopApplicationItem>(firefox).itemState,
         DesktopApplicationItemState.none);
     expect(tester.getCenter(firefox).dx, lessThan(x(1)));
+    final pinnedIcon =
+        find.descendant(of: firefox, matching: find.byType(ApplicationIcon));
+    final beforeLaunch = tester.element(pinnedIcon);
     await tester.tap(firefox);
     expect(catalog.launched, same(catalog.resolver.forEntry('firefox').entry));
     await event('map_toplevel_surface', 4);
     await event('set_toplevel_app_id', 4, {'app_id': 'firefox'});
     expect(firefox, findsOneWidget);
+    expect(tester.element(pinnedIcon), same(beforeLaunch));
     expect(x(4), lessThan(x(1)));
     await choose(icon(4), 'Unpin from Dock');
     expect(DockProvider(file).ids, isEmpty);

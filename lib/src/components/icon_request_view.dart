@@ -50,6 +50,24 @@ class _IconRequestViewState extends State<IconRequestView> {
   ApplicationIconRequest? _request;
   List<ApplicationIconSource>? _sources;
   Object? _identity;
+  late GlobalKey _current;
+  GlobalKey? _previous;
+
+  void _replaceSources(List<ApplicationIconSource>? sources) {
+    final old = _sources?.firstOrNull;
+    final next = sources?.firstOrNull;
+    if (widget.identity != _identity || next == null) {
+      _previous = null;
+      _current = GlobalKey();
+    } else if (old != null &&
+        (old.svg, old.pixels != null) != (next.svg, next.pixels != null)) {
+      // Different renderers cannot reuse each other's decoded image. Move
+      // the mounted icon into the placeholder until the first frame arrives.
+      _previous = _current;
+      _current = GlobalKey();
+    }
+    _sources = sources;
+  }
 
   @override
   void initState() {
@@ -70,7 +88,7 @@ class _IconRequestViewState extends State<IconRequestView> {
       return;
     }
 
-    _sources = request.value ?? (identity == _identity ? _sources : null);
+    _replaceSources(request.value ?? (identity == _identity ? _sources : null));
     _identity = identity;
     _request = request;
 
@@ -78,10 +96,10 @@ class _IconRequestViewState extends State<IconRequestView> {
 
     request.future.then((sources) {
       if (!mounted || !identical(request, _request)) return;
-      setState(() => _sources = sources);
+      setState(() => _replaceSources(sources));
     }, onError: (Object error, StackTrace stack) {
       if (!mounted || !identical(request, _request)) return;
-      setState(() => _sources = const []);
+      setState(() => _replaceSources(const []));
     });
   }
 
@@ -91,23 +109,25 @@ class _IconRequestViewState extends State<IconRequestView> {
     child: _sources == null
         ? widget.fallback
         : KeyedSubtree(
-            key: ValueKey(_identity), child: _candidate(_sources!, 0)),
+            key: _current, child: _candidate(_sources!, 0, _previous)),
   );
 
-  Widget _candidate(List<ApplicationIconSource> sources, int index) {
+  Widget _candidate(List<ApplicationIconSource> sources, int index,
+      GlobalKey? previous) {
     if (index >= sources.length) {
       return widget.fallback;
     }
 
     final source = sources[index];
 
-    Widget fallback() => _candidate(sources, index + 1);
+    Widget fallback() => _candidate(sources, index + 1, previous);
+    Widget placeholder() => previous?.currentWidget ?? widget.fallback;
 
     if (source.pixels != null) {
       return _PixelIcon(
         source: source,
         errorBuilder: (_) => fallback(),
-        placeholderBuilder: (_) => widget.fallback,
+        placeholderBuilder: (_) => placeholder(),
         color: widget.color,
       );
     }
@@ -120,7 +140,7 @@ class _IconRequestViewState extends State<IconRequestView> {
             ? ColorFilter.mode(widget.color!, BlendMode.srcIn)
             : null,
         errorBuilder: (_, __, ___) => fallback(),
-        placeholderBuilder: (_) => widget.fallback,
+        placeholderBuilder: (_) => placeholder(),
       );
     }
 
@@ -133,7 +153,7 @@ class _IconRequestViewState extends State<IconRequestView> {
         if (frame != null) return child;
         // Gapless playback can still show the previous image during a refresh.
         final image = child is Semantics ? child.child : child;
-        return image is RawImage && image.image != null ? child : widget.fallback;
+        return image is RawImage && image.image != null ? child : placeholder();
       },
       errorBuilder: (_, __, ___) => fallback(),
     );

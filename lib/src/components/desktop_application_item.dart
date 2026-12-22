@@ -309,25 +309,27 @@ class _DesktopApplicationItemState extends State<DesktopApplicationItem> {
     required ThemeData theme,
     required Widget child,
   }) {
-    if (widget.itemState == DesktopApplicationItemState.none) return child;
+    // Keep the scale animation and the last loaded icon mounted while the
+    // running indicator appears or disappears.
     final isExpanded = widget.itemState == DesktopApplicationItemState.focused;
     return Stack(
       alignment: Alignment.center,
       children: [
         child,
-        Align(
-          alignment: const Alignment(0.0, 0.9),
-          child: SizedBox(
-            width: isExpanded ? 27 * theme.scaling : 4 * theme.scaling,
-            height: 4 * theme.scaling,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                borderRadius: BorderRadius.circular(theme.radiusLg),
+        if (widget.itemState != DesktopApplicationItemState.none)
+          Align(
+            alignment: const Alignment(0.0, 0.9),
+            child: SizedBox(
+              width: isExpanded ? 27 * theme.scaling : 4 * theme.scaling,
+              height: 4 * theme.scaling,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary,
+                  borderRadius: BorderRadius.circular(theme.radiusLg),
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

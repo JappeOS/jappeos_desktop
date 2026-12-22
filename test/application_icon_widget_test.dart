@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -87,6 +88,40 @@ void main() {
     }
     expect(tester.widget<RawImage>(find.byType(RawImage)).image,
         isNot(same(original)));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a themed PNG stays visible while window pixels decode',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('icon-switch-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final png = File('${dir.path}/themed.png')
+      ..writeAsBytesSync(base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='));
+    final service = ApplicationIconService((_) async => png);
+    Widget host(ResolvedApplication application) => MaterialApp(
+        home: ApplicationIcon(
+            application: application, service: service, size: 48));
+    final themed = app(1, name: 'themed', pixels: false);
+    await tester.runAsync(() =>
+        service.sources(themed, size: 48, dpr: tester.view.devicePixelRatio));
+    await tester.pumpWidget(host(themed));
+    await waitForPixels(tester);
+    final original = tester.widget<RawImage>(find.byType(RawImage)).image;
+    await tester.pumpWidget(host(app(2)));
+    await tester.pump();
+    expect(find.byType(Icon), findsNothing);
+    expect(
+        tester.widget<RawImage>(find.byType(RawImage)).image, same(original));
+    for (var attempt = 0;
+        attempt < 10 && find.byType(Image).evaluate().isNotEmpty;
+        attempt++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    expect(find.byType(Image), findsNothing);
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
     await tester.pumpWidget(const SizedBox());
   });
 
