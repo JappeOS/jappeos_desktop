@@ -20,6 +20,7 @@ import 'dart:typed_data';
 import 'package:freedesktop_desktop_entry/freedesktop_desktop_entry.dart';
 import 'package:jdwm/jdwm.dart';
 
+import '../constants.dart';
 import 'application_resolver.dart';
 
 class ApplicationIconSource {
@@ -55,6 +56,7 @@ class ApplicationIconRequest {
 /// Caches source data, not widgets or GPU images. Theme policy is supplied by the DE.
 class ApplicationIconService {
   final IconLookup lookup;
+  final bool preferDesktopEntryIcons;
   final _cache = <Object, ApplicationIconRequest>{};
   final _viewKeys = <int, Set<Object>>{};
   final _viewRevisions = <int, int>{};
@@ -68,7 +70,10 @@ class ApplicationIconService {
   int _generation = 0;
   int get generation => _generation;
 
-  ApplicationIconService(this.lookup);
+  ApplicationIconService(
+    this.lookup, {
+    this.preferDesktopEntryIcons = DSKTP_PREFER_DESKTOP_ENTRY_ICONS,
+  });
 
   void invalidate() {
     _generation++;
@@ -325,9 +330,9 @@ class ApplicationIconService {
     String? name,
     double size,
     double dpr,
-    int generation,
-    {bool nameOnly = false}
-  ) async {
+    int generation, {
+    bool nameOnly = false
+  }) async {
     if (name == null || name.isEmpty) return null;
     if (nameOnly &&
         (name.contains('/') ||
@@ -362,21 +367,32 @@ class ApplicationIconService {
     final metadata = app.window?.metadata;
     final client = metadata?.iconName;
     final desktop = app.entry?.entries[DesktopEntryKey.icon.string]?.value;
-    final first = _named(client, size, dpr, _generation, nameOnly: true);
-    final last = desktop == client &&
+    final windowRequest =
+        _named(client, size, dpr, _generation, nameOnly: true);
+    final desktopRequest = desktop == client &&
             desktop != null &&
             !desktop.contains('/') &&
             !desktop.contains(r'\')
-        ? first
+        ? windowRequest
         : _named(desktop, size, dpr, _generation);
     final images = orderedImages(metadata?.images ?? const [], size, dpr);
-    final primary = await first;
-    final fallback = await last;
+    final windowIcon = await windowRequest;
+    final desktopIcon = await desktopRequest;
+
+    // Both names can resolve to the same file. Try it only once in either mode.
+    final distinctDesktop =
+        identical(desktopIcon, windowIcon) ? null : desktopIcon;
+
     return List.unmodifiable([
-      if (primary != null) primary,
+      if (preferDesktopEntryIcons && distinctDesktop != null)
+        distinctDesktop,
+      if (windowIcon != null)
+        windowIcon,
       for (final image in images)
-        if (_hasVisiblePixels(image)) ApplicationIconSource.pixels(image),
-      if (fallback != null && !identical(fallback, primary)) fallback,
+        if (_hasVisiblePixels(image))
+          ApplicationIconSource.pixels(image),
+      if (!preferDesktopEntryIcons && distinctDesktop != null)
+        distinctDesktop,
     ]);
   }
 }

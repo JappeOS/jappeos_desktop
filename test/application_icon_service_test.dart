@@ -39,6 +39,42 @@ ResolvedApplication resolved({
       ),
     );
 void main() {
+  for (final desktopFirst in [false, true]) {
+    test('icon priority and fallbacks with desktopFirst=$desktopFirst',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('icon-priority-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final desktop = File('${dir.path}/desktop.png')..writeAsBytesSync([1]);
+      final window = File('${dir.path}/client.png')..writeAsBytesSync([2]);
+      final service = ApplicationIconService(
+        (query) async => query.name == 'desktop' ? desktop : window,
+        preferDesktopEntryIcons: desktopFirst,
+      );
+      final image = pixels(32);
+      final app = resolved(images: [image]);
+      final sources = await service.sources(app, size: 32, dpr: 1);
+      expect(
+        sources.map((source) => source.bytes?.single ?? source.pixels),
+        desktopFirst ? [1, 2, image] : [2, image, 1],
+      );
+
+      service.invalidate();
+      final shared = await service.sources(
+          resolved(name: 'desktop', images: [image]),
+          size: 32,
+          dpr: 1);
+      expect(shared, hasLength(2));
+      expect(shared.first.bytes, [1]);
+      expect(shared.last.pixels, same(image));
+
+      service.invalidate();
+      desktop.deleteSync();
+      final missing = await service.sources(app, size: 32, dpr: 1);
+      expect(missing.first.bytes, [2]);
+      expect(missing.last.pixels, same(image));
+    });
+  }
+
   test(
       'shared bytes survive targeted invalidation and theme changes preserve local requests',
       () async {

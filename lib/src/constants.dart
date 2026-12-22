@@ -16,6 +16,9 @@
 
 // ignore_for_file: constant_identifier_names
 
+/// Set to true to try the .desktop icon before the window's icon name and pixels.
+const DSKTP_PREFER_DESKTOP_ENTRY_ICONS = true;
+
 const DSKTP_UI_LAYER_TOPBAR_HEIGHT = 30.0;
 const DSKTP_UI_LAYER_TOPBAR_TRANSPARENCY_ENABLE = false;
 @Deprecated("The height of the dock is not constant anymore.")
