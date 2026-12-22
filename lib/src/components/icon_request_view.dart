@@ -87,14 +87,12 @@ class _IconRequestViewState extends State<IconRequestView> {
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-        dimension: widget.size,
-        // Loading is not a failed lookup. Keep the previous icon for this identity,
-        // and only display the fallback once all candidates are exhausted.
-        child: _sources == null
-            ? null
-            : KeyedSubtree(
-                key: ValueKey(_identity), child: _candidate(_sources!, 0)),
-      );
+    dimension: widget.size,
+    child: _sources == null
+        ? widget.fallback
+        : KeyedSubtree(
+            key: ValueKey(_identity), child: _candidate(_sources!, 0)),
+  );
 
   Widget _candidate(List<ApplicationIconSource> sources, int index) {
     if (index >= sources.length) {
@@ -131,6 +129,12 @@ class _IconRequestViewState extends State<IconRequestView> {
       fit: BoxFit.contain,
       color: widget.color,
       gaplessPlayback: true,
+      frameBuilder: (_, child, frame, __) {
+        if (frame != null) return child;
+        // Gapless playback can still show the previous image during a refresh.
+        final image = child is Semantics ? child.child : child;
+        return image is RawImage && image.image != null ? child : widget.fallback;
+      },
       errorBuilder: (_, __, ___) => fallback(),
     );
   }
