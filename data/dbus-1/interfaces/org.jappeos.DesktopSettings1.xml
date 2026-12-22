@@ -5,5 +5,7 @@
     <property name="AppearanceWallpaper" type="s" access="readwrite"/>
     <property name="AppearanceColorScheme" type="s" access="readwrite"/>
     <property name="AppearanceTheme" type="s" access="readwrite"/>
+    <property name="AppearanceLightIconTheme" type="s" access="readwrite"/>
+    <property name="AppearanceDarkIconTheme" type="s" access="readwrite"/>
   </interface>
 </node>

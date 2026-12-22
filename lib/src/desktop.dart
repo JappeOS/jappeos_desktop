@@ -130,6 +130,7 @@ class DesktopState extends State<Desktop> {
           ChangeNotifierProvider(create: (_) => DockProvider.forUser()),
           ChangeNotifierProvider<DesktopEntryProvider>(
             create: (context) => DesktopEntryProvider(
+              context.read<DesktopSettingsService>(),
               priorityIds: context.read<DockProvider>().ids,
             ),
             lazy: false,

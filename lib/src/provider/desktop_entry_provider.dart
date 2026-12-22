@@ -18,7 +18,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:collection/collection.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart';
+import 'package:jappeos_services/jappeos_services.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' hide ColorScheme;
 import 'package:freedesktop_desktop_entry/freedesktop_desktop_entry.dart';
 import 'package:path/path.dart' as p;
 
@@ -29,7 +30,15 @@ import 'application_resolver.dart';
 import 'application_icon_service.dart';
 
 class DesktopEntryProvider extends ChangeNotifier {
+  final DesktopSettingsService _settingsService;
+  ServiceStatus? _currentSettingsServiceStatus;
+  String? _currentLightIconTheme;
+  String? _currentDarkIconTheme;
+  ColorScheme? _currentColorScheme;
+
   late Future<FreedesktopIconTheme> _themeLoadingFuture;
+  bool _themeLoadScheduled = false;
+  bool _themeLoading = false;
   late InstalledDesktopFilesWatcher _watcher;
   Map<String, DesktopEntry> _entries = {};
 
@@ -44,10 +53,10 @@ class DesktopEntryProvider extends ChangeNotifier {
   final _readyCompleter = Completer();
   StreamSubscription<int>? _themeChanges;
 
-  DesktopEntryProvider({Iterable<String> priorityIds = const []}) {
-    _themeLoadingFuture = _loadThemes();
+  DesktopEntryProvider(this._settingsService, {Iterable<String> priorityIds = const []}) {
+    _settingsService.addListener(_onSettingsChanged);
+    _onSettingsChanged();
     displayBusy(_readyCompleter.future.timeout(const Duration(seconds: 60)));
-    displayBusy(_themeLoadingFuture.timeout(const Duration(seconds: 60)));
     _watcher = InstalledDesktopFilesWatcher(
       priorityIds: priorityIds,
       onPriority: (entries) {
@@ -77,6 +86,7 @@ class DesktopEntryProvider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _settingsService.removeListener(_onSettingsChanged);
     unawaited(_themeChanges?.cancel());
     icons.invalidate();
     safeAsyncDispose(_watcher.stopListening);
@@ -134,7 +144,7 @@ class DesktopEntryProvider extends ChangeNotifier {
     displayBusy(
       Future.wait([
         launchFuture,
-        Future.delayed(const Duration(milliseconds: 500)),
+        Future.delayed(const Duration(milliseconds: 250)),
       ], eagerError: true),
     );
 
@@ -171,20 +181,48 @@ class DesktopEntryProvider extends ChangeNotifier {
     }
   }
 
-  Future<FreedesktopIconTheme> _loadThemes() async {
+  Future<void> _loadThemes() async {
+    if (_themeLoading) {
+      _themeLoadScheduled = true;
+      return;
+    }
+
+    _themeLoading = true;
+    try {
+      _themeLoadingFuture = _loadThemesImpl();
+      displayBusy(_themeLoadingFuture);
+      await _themeLoadingFuture;
+
+      if (!_disposed && !_themeLoadScheduled) {
+        icons.invalidateTheme();
+        notifyListeners();
+      }
+    } finally {
+      _themeLoading = false;
+      if (_themeLoadScheduled && !_disposed) {
+        _themeLoadScheduled = false;
+        unawaited(_loadThemes());
+      }
+    }
+  }
+
+  Future<FreedesktopIconTheme> _loadThemesImpl() async {
     // TODO: Select preferred icon theme via settings in JappeOS
     // Prefer a general-purpose theme before hicolor, which may contain only
     // application icons. Filesystem discovery order is not a theme preference.
-    const preferredThemes = [
-      'Papirus-Dark',
-      'Papirus-Light',
-      'Papirus',
+    final preferredTheme = _currentColorScheme == ColorScheme.dark
+        ? _currentDarkIconTheme
+        : _currentLightIconTheme;
+
+    final preferredThemes = <String>[
+      if (preferredTheme != null) preferredTheme,
       'Adwaita',
       'Yaru',
       'hicolor',
     ];
 
     final theme = await FreedesktopIconTheme.loadPreferredTheme(preferredThemes);
+    if (!_disposed) await _themeChanges?.cancel();
     if (!_disposed) {
       _themeChanges = theme.changes.listen((_) {
         if (_disposed) return;
@@ -195,6 +233,33 @@ class DesktopEntryProvider extends ChangeNotifier {
       });
     }
     return theme;
+  }
+
+  void _onSettingsChanged() {
+    bool needsReload = false;
+
+    if (_currentSettingsServiceStatus != _settingsService.status) {
+      _currentSettingsServiceStatus = _settingsService.status;
+      if (_currentSettingsServiceStatus != ServiceStatus.loading) {
+        needsReload = true;
+      }
+    }
+    if (_currentLightIconTheme != _settingsService.appearanceLightIconTheme) {
+      _currentLightIconTheme = _settingsService.appearanceLightIconTheme;
+      needsReload = true;
+    }
+    if (_currentDarkIconTheme != _settingsService.appearanceDarkIconTheme) {
+      _currentDarkIconTheme = _settingsService.appearanceDarkIconTheme;
+      needsReload = true;
+    }
+    if (_currentColorScheme != _settingsService.appearanceColorScheme) {
+      _currentColorScheme = _settingsService.appearanceColorScheme;
+      needsReload = true;
+    }
+
+    if (needsReload) {
+      unawaited(_loadThemes());
+    }
   }
 }
 

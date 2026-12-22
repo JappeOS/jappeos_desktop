@@ -18,6 +18,7 @@
 
 #include "desktop_settings_service.h"
 
+#include "string_utils.h"
 #include "utils/dbus_utils.h"
 
 namespace JappeStudios::JappeOS::DesktopSettingsd
@@ -30,7 +31,9 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         _config(ConfigFile::Open("desktop_settings.toml")),
         _cfgWallpaper(_config.AddEntry("appearance", "wallpaper", std::string())),
         _cfgColorScheme(_config.AddEntry("appearance", "color_scheme", ColorScheme::LIGHT)),
-        _cfgTheme(_config.AddEntry("appearance", "theme", std::string("/usr/share/jappeos/themes/default.json")))
+        _cfgTheme(_config.AddEntry("appearance", "theme", std::string("/usr/share/jappeos/themes/default.json"))),
+        _cfgLightIconTheme(_config.AddEntry("appearance", "icon_theme_light", std::string("Papirus-Light"))),
+        _cfgDarkIconTheme(_config.AddEntry("appearance", "icon_theme_dark", std::string("Papirus-Dark")))
     {
         RegisterProperty<std::string>(
             "AppearanceWallpaper",
@@ -47,6 +50,16 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
             _cfgTheme,
             [&](const auto& value) { SetTheme(value); }
         );
+        RegisterProperty<std::string>(
+            "AppearanceLightIconTheme",
+            _cfgLightIconTheme,
+            [&](const auto& value) { SetIconTheme(value, false); }
+        );
+        RegisterProperty<std::string>(
+            "AppearanceDarkIconTheme",
+            _cfgDarkIconTheme,
+            [&](const auto& value) { SetIconTheme(value, true); }
+        );
     }
 
     DesktopSettingsService::~DesktopSettingsService()
@@ -60,8 +73,9 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         }
     }
 
-    void DesktopSettingsService::SetWallpaper(const std::string& wallpaper) const
+    void DesktopSettingsService::SetWallpaper(const std::string& val) const
     {
+        const auto wallpaper = trim(val);
         if (std::error_code ec; !wallpaper.empty() && !std::filesystem::is_regular_file(wallpaper, ec))
             throw DBusException(
                 DBUS_ERROR_FILE_NOT_FOUND,
@@ -82,8 +96,10 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         _cfgColorScheme.Set(colorScheme);
     }
 
-    void DesktopSettingsService::SetTheme(const std::string& theme) const
+    void DesktopSettingsService::SetTheme(const std::string& val) const
     {
+        const auto theme = trim(val);
+
         if (theme.empty())
             throw DBusException(
                 DBUS_ERROR_INVALID_ARGS,
@@ -97,6 +113,22 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
             );
 
         _cfgTheme.Set(theme);
+    }
+
+    void DesktopSettingsService::SetIconTheme(const std::string& val, const bool dark) const
+    {
+        const auto iconTheme = trim(val);
+
+        if (iconTheme.empty())
+            throw DBusException(
+                DBUS_ERROR_INVALID_ARGS,
+                "Cannot set icon theme: empty name provided."
+            );
+
+        if (dark)
+            _cfgDarkIconTheme.Set(iconTheme);
+        else
+            _cfgLightIconTheme.Set(iconTheme);
     }
 
 }

@@ -18,6 +18,7 @@ set(JAPPEOS_DESKTOP_SETTINGSD_SOURCES
         src/main.cpp
         src/desktop_settings_service.cpp
         src/desktop_settings_service.h
+        src/string_utils.h
 )
 
 function(jappeos_configure_target target_name)

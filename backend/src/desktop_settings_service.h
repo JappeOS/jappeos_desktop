@@ -50,10 +50,13 @@ namespace JappeStudios::JappeOS::DesktopSettingsd
         ConfigEntry& _cfgWallpaper;
         ConfigEntry& _cfgColorScheme;
         ConfigEntry& _cfgTheme;
+        ConfigEntry& _cfgLightIconTheme;
+        ConfigEntry& _cfgDarkIconTheme;
 
-        void SetWallpaper(const std::string& wallpaper) const;
+        void SetWallpaper(const std::string& val) const;
         void SetColorScheme(const std::string& colorScheme) const;
-        void SetTheme(const std::string& theme) const;
+        void SetTheme(const std::string& val) const;
+        void SetIconTheme(const std::string& val, bool dark) const;
 
         template<typename T, typename Setter = std::nullptr_t>
         void RegisterProperty(std::string name, ConfigEntry& entry, Setter setter = nullptr)
