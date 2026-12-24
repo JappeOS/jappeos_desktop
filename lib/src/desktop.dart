@@ -29,6 +29,7 @@ import 'components/desktop_dock.dart';
 import 'components/desktop_notifications.dart';
 import 'components/desktop_panel_visibility.dart';
 import 'components/desktop_top_bar.dart';
+import 'components/desktop_wallpaper.dart';
 import 'components/global_cursor_gate.dart';
 import 'constants.dart';
 import 'desktop_actions.dart';
@@ -228,14 +229,7 @@ class DesktopState extends State<Desktop> {
         return SizedBox(
           width: monitor.bounds.width.toDouble(),
           height: monitor.bounds.height.toDouble(),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              image: DecorationImage(
-                image: _wallpaperImage!,
-                fit: BoxFit.cover,
-              ),
-            ),
-          ),
+          child: DesktopWallpaper(image: _wallpaperImage!),
         );
       },
     );
