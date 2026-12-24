@@ -414,6 +414,9 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
   List<MenuButton> _actionItems = [];
   final ValueNotifier<bool> _isOpen = ValueNotifier(false);
 
+  bool get hasWindowActions => widget.onOpenDetailsAction != null || widget.onQuitAction != null;
+  bool get hasDockActions => widget.onPinToDockAction != null || widget.onUnpinFromDockAction != null;
+
   @override
   void initState() {
     super.initState();
@@ -450,15 +453,40 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
       _handleEntry(_entry);
     }
 
-    final entry = _entry;
-    final hasWindowActions = widget.onOpenDetailsAction != null || widget.onQuitAction != null;
-    final hasDockActions = widget.onPinToDockAction != null || widget.onUnpinFromDockAction != null;
-    if (entry == null && !hasWindowActions && !hasDockActions) {
+    if (_entry == null && !hasWindowActions && !hasDockActions) {
       return widget.child;
     }
 
-    final gpuInfo = entry == null ? null : context.watch<GpuInfoProvider>();
-    final items = <MenuItem>[
+    return Listener(
+      onPointerDown: (event) {
+        if (event.buttons != kSecondaryMouseButton) return;
+        _isOpen.value = true;
+        showDropdown(
+          context: context,
+          offset: const Offset(0, 10),
+          builder: (context) {
+            return DropdownMenu(
+              children: _buildContextMenuItems(context),
+            );
+          },
+        ).future.then((_) {
+          _isOpen.value = false;
+          widget.onClosed?.call();
+        });
+        widget.onOpened?.call();
+      },
+      behavior: HitTestBehavior.translucent,
+      child: DesktopApplicationContextMenuScope(
+        isOpen: _isOpen,
+        child: widget.child,
+      ),
+    );
+  }
+
+  List<MenuItem> _buildContextMenuItems(BuildContext context) {
+    final entry = _entry;
+    final gpuInfo = _entry == null ? null : context.watch<GpuInfoProvider>();
+    return <MenuItem>[
       if (entry != null)
         MenuButton(
           onPressed: (_) => _wrapActionCallback(() => _launch(entry)),
@@ -469,9 +497,7 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
         const MenuDivider(),
         MenuCheckbox(
           value: gpuInfo.getUsesDiscreteGpu(entry),
-          onChanged: (_, value) {
-            setState(() => gpuInfo.setUsesDiscreteGpu(entry, value));
-          },
+          onChanged: (_, value) => gpuInfo.setUsesDiscreteGpu(entry, value),
           autoClose: false,
           child: const Text('Use Discrete GPU'),
         ),
@@ -501,31 +527,6 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
           child: Text('Quit'),
         ),
     ];
-
-    return Listener(
-      onPointerDown: (event) {
-        if (event.buttons != kSecondaryMouseButton) return;
-        _isOpen.value = true;
-        showDropdown(
-          context: context,
-          offset: const Offset(0, 10),
-          builder: (context) {
-            return DropdownMenu(
-              children: items,
-            );
-          },
-        ).future.then((_) {
-          _isOpen.value = false;
-          widget.onClosed?.call();
-        });
-        widget.onOpened?.call();
-      },
-      behavior: HitTestBehavior.translucent,
-      child: DesktopApplicationContextMenuScope(
-        isOpen: _isOpen,
-        child: widget.child,
-      ),
-    );
   }
 
   void _handleEntry(DesktopEntry? entry) {
