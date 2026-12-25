@@ -16,6 +16,7 @@
 
 // ignore_for_file: library_private_types_in_public_api
 
+import 'package:jdwm/jdwm.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
 /// A wrapper around [DualBorderOutlinedContainer] that is used for the overlays and menus of the desktop.
@@ -36,24 +37,21 @@ class DesktopOverlayContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DualBorderOutlinedContainer(
-      width: width,
-      height: height,
-      padding: padding,
-      surfaceOpacity: Theme.of(context).surfaceOpacity,
-      surfaceBlur: Theme.of(context).surfaceBlur,
-      borderRadius: increasedBorderRadius
-          ? Theme.of(context).borderRadiusLg * 2
-          : Theme.of(context).borderRadiusXxl,
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withAlpha(75),
-          blurRadius: 20,
-          spreadRadius: 3,
-          offset: const Offset(0, 10),
-        ),
-      ],
-      child: child,
+    final theme = Theme.of(context);
+    final bordarRadius = increasedBorderRadius
+        ? theme.borderRadiusLg * 2
+        : theme.borderRadiusXxl;
+    return WindowShadow.defaults(
+      borderRadius: bordarRadius,
+      child: DualBorderOutlinedContainer(
+        width: width,
+        height: height,
+        padding: padding,
+        surfaceOpacity: theme.surfaceOpacity,
+        surfaceBlur: theme.surfaceBlur,
+        borderRadius: bordarRadius,
+        child: child,
+      ),
     );
   }
 }
