@@ -375,8 +375,9 @@ class DesktopApplicationContextMenu extends StatefulWidget {
     this.onActionPerformed,
     this.onOpened,
     this.onClosed,
-  }) : assert((entryId != null) ^ (desktopEntry != null),
-          "Either entryId or desktopEntry must be provided.");
+  }) : assert(entryId == null || desktopEntry == null),
+       assert(entryId != null || desktopEntry != null || onQuitAction != null,
+          'A window without a desktop entry must provide a quit action.');
 
   factory DesktopApplicationContextMenu.fromEntry({
     Key? key,
@@ -418,39 +419,20 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
   bool get hasDockActions => widget.onPinToDockAction != null || widget.onUnpinFromDockAction != null;
 
   @override
-  void initState() {
-    super.initState();
-
-    if (widget.entryId == null && widget.desktopEntry != null) {
-      _entry = widget.desktopEntry;
-      _handleEntry(_entry);
-    }
-  }
-
-  @override
   void dispose() {
     _isOpen.dispose();
     super.dispose();
   }
 
   @override
-  void didUpdateWidget(covariant DesktopApplicationContextMenu oldWidget) {
-    super.didUpdateWidget(oldWidget);
-
-    if (oldWidget.desktopEntry != widget.desktopEntry &&
-        widget.entryId == null &&
-        widget.desktopEntry != null) {
-      _entry = widget.desktopEntry;
-      _handleEntry(_entry);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (widget.desktopEntry == null && widget.entryId != null) {
-      final provider = context.watch<DesktopEntryProvider>();
-      _entry = provider.resolver.forEntry(widget.entryId!).entry;
-      _handleEntry(_entry);
+    final id = widget.entryId;
+    final entry = id == null
+        ? widget.desktopEntry
+        : context.watch<DesktopEntryProvider>().resolver.forEntry(id).entry;
+    if (!identical(_entry, entry)) {
+      _entry = entry;
+      _handleEntry(entry);
     }
 
     if (_entry == null && !hasWindowActions && !hasDockActions) {
@@ -461,6 +443,8 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
       onPointerDown: (event) {
         if (event.buttons != kSecondaryMouseButton) return;
         _isOpen.value = true;
+        // A local window can close synchronously while its menu is dismissing.
+        final onClosed = widget.onClosed;
         showDropdown(
           context: context,
           offset: const Offset(0, 10),
@@ -469,9 +453,9 @@ class _DesktopApplicationContextMenuState extends State<DesktopApplicationContex
               children: _buildContextMenuItems(context),
             );
           },
-        ).future.then((_) {
-          _isOpen.value = false;
-          widget.onClosed?.call();
+        ).future.whenComplete(() {
+          if (mounted) _isOpen.value = false;
+          onClosed?.call();
         });
         widget.onOpened?.call();
       },

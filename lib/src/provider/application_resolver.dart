@@ -14,6 +14,7 @@
 //  You should have received a copy of the GNU Affero General Public License
 //  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import 'package:flutter/painting.dart' show ImageProvider;
 import 'package:freedesktop_desktop_entry/freedesktop_desktop_entry.dart';
 import 'package:jdwm/jdwm.dart';
 
@@ -23,6 +24,7 @@ class ResolvedApplication {
   final String? desktopId;
   final DesktopEntry? entry;
   final ManagedWindowInfo? window;
+  final ImageProvider? localIcon;
 
   const ResolvedApplication({
     required this.groupId,
@@ -30,7 +32,19 @@ class ResolvedApplication {
     this.desktopId,
     this.entry,
     this.window,
+    this.localIcon,
   });
+
+  // Shell windows have no persistent application ID. Titles can change or
+  // coincide with desktop entry names, so keep each in its own stable group.
+  factory ResolvedApplication.forLocalWindow(WindowEntry window) {
+    assert(window.backendViewId == null);
+    return ResolvedApplication(
+      groupId: 'local:${window.id}',
+      title: window.title.trim().isEmpty ? 'Application' : window.title,
+      localIcon: window.icon,
+    );
+  }
 }
 
 /// One deterministic identity policy shared by the dock, launcher and menus.

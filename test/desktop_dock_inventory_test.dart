@@ -54,6 +54,15 @@ class _Gpu extends Fake with ChangeNotifier implements GpuInfoProvider {
   bool get hasDiscreteGpu => false;
 }
 
+MemoryImage _shellIcon() => MemoryImage(base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='));
+
+WindowEntry _shellWindow() => WindowEntry(
+      title: 'Firefox',
+      icon: _shellIcon(),
+      content: const SizedBox.expand(),
+    );
+
 void main() {
   late File file;
   setUp(() {
@@ -89,6 +98,124 @@ void main() {
     pins.unpin('browser.desktop');
     expect(DockProvider(file).ids, ['missing.desktop', 'editor.desktop']);
   });
+
+  testWidgets('shell windows have independent dock items without a backend',
+      (tester) async {
+    final menu = DesktopMenuController();
+    final catalog = _Catalog();
+    final pins = DockProvider(file..writeAsStringSync('[]'));
+    final manager = GlobalKey<WindowManagerState>();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DesktopEntryProvider>.value(value: catalog),
+        ChangeNotifierProvider<DockProvider>.value(value: pins),
+      ],
+      child: shadcn.ShadcnApp(
+        home: shadcn.SortableLayer(
+          child: WindowManager(
+            key: manager,
+            enableZenithBackend: false,
+            monitorOverlayBuilder: (_, __) => DesktopDock(
+              registry: DesktopMenuRegistry(),
+              menuController: menu,
+              autoHide: false,
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final wm = manager.currentState!;
+    final first = _shellWindow();
+    final second = _shellWindow();
+    wm.pushWindow(first);
+    await tester.pumpAndSettle();
+    wm.pushWindow(second);
+    await tester.pumpAndSettle();
+    expect(wm.managedWindowIds.value, isEmpty);
+    final items = find.byWidgetPredicate((widget) =>
+        widget is DesktopApplicationItem &&
+        widget.application?.localIcon != null);
+    expect(items, findsNWidgets(2));
+    final left = items.first;
+    final right = items.last;
+    DesktopApplicationItem item(Finder finder) =>
+        tester.widget<DesktopApplicationItem>(finder);
+    expect(item(left).itemState, DesktopApplicationItemState.open);
+    expect(item(right).itemState, DesktopApplicationItemState.focused);
+    expect(item(left).application!.desktopId, isNull);
+    final original = tester.element(left);
+    final other = item(right);
+    first.title = 'Updated';
+    first.icon = _shellIcon();
+    await tester.pump();
+    expect(item(left).application!.title, 'Updated');
+    expect(tester.element(left), same(original));
+    expect(item(right), same(other));
+    final image = find.descendant(of: left, matching: find.byType(Image));
+    expect(tester.widget<Image>(image).image, same(first.icon));
+
+    await tester.tap(left);
+    await tester.pumpAndSettle();
+    expect(wm.activeWindowId.value, first.id);
+    expect(item(left).itemState, DesktopApplicationItemState.focused);
+    expect(item(right).itemState, DesktopApplicationItemState.open);
+    final motion =
+        find.byWidgetPredicate((w) => w is WindowMotion && w.id == first.id);
+    expect(
+        tester
+            .widget<WindowMotion>(motion)
+            .motions
+            .resolve(first.id, tester.renderObject<RenderBox>(motion)),
+        tester.getRect(left));
+
+    await wm.requestMinimize(first.id);
+    await tester.pumpAndSettle();
+    expect(item(left).itemState, DesktopApplicationItemState.open);
+    await tester.tap(left);
+    await tester.pumpAndSettle();
+    expect(first.minimized, isFalse);
+    expect(wm.activeWindowId.value, first.id);
+
+    Future<void> quit() async {
+      final mouse = await tester.startGesture(tester.getCenter(left),
+          kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await mouse.up();
+      await mouse.removePointer();
+      // The popover tracks its anchor with a continuous ticker while open.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Launch'), findsNothing);
+      expect(find.text('Pin to Dock'), findsNothing);
+      await tester.tap(find.text('Quit'));
+      await tester.pumpAndSettle();
+      expect(find.text('Quit'), findsNothing);
+    }
+
+    var closeAttempts = 0;
+    first.onCloseRequested = () {
+      closeAttempts++;
+      return false;
+    };
+    await quit();
+    expect(closeAttempts, 1);
+    expect(items, findsNWidgets(2));
+    first.onCloseRequested = null;
+    await quit();
+    expect(items, findsOneWidget);
+    expect(wm.windowById(first.id), isNull);
+    first.title = 'Closed';
+    await wm.requestClose(second.id);
+    await tester.pumpAndSettle();
+    expect(items, findsNothing);
+    expect(pins.ids, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    first.dispose();
+    second.dispose();
+    menu.dispose();
+    catalog.dispose();
+    pins.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a crowded dock scrolls only its apps and updates both edges',
       (tester) async {
@@ -286,6 +413,35 @@ void main() {
     await event('set_toplevel_app_id', 2, {'app_id': 'firefox'});
     expect(target(2), shown);
     expect(target(1), shown);
+
+    // A shell window with the same title stays separate. Its own bounds
+    // determine auto-hide even when maximized native clients are behind it.
+    final wm = manager.currentState!;
+    final local = _shellWindow();
+    wm.pushWindow(local);
+    await tester.pumpAndSettle();
+    local.windowRect = const Rect.fromLTWH(100, 100, 250, 200);
+    await tester.pumpAndSettle();
+    final shell = find.byWidgetPredicate((widget) =>
+        widget is DesktopApplicationItem &&
+        widget.application?.localIcon != null);
+    expect(wm.activeWindowId.value, local.id);
+    expect(hidden, findsNothing);
+    expect(tester.widget<DesktopApplicationItem>(shell).itemState,
+        DesktopApplicationItemState.focused);
+    expect(tester.widget<DesktopApplicationItem>(firefox).itemState,
+        DesktopApplicationItemState.open);
+    await tester.tap(firefox);
+    await tester.pumpAndSettle();
+    expect(wm.activeWindowId.value,
+        anyOf(wm.clientWindow(1)!.id, wm.clientWindow(2)!.id));
+    expect(tester.widget<DesktopApplicationItem>(shell).itemState,
+        DesktopApplicationItemState.open);
+    await wm.requestClose(local.id);
+    await tester.pumpAndSettle();
+    expect(shell, findsNothing);
+    expect(target(1), shown);
+    local.dispose();
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
     JdwmBackendSession.shared.dispose();

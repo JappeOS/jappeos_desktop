@@ -27,6 +27,7 @@ import '../desktop_menu_manager/desktop_menu_registry.dart';
 import '../desktop_menu_manager/menus/launcher_menu.dart';
 import '../provider/desktop_entry_provider.dart';
 import '../provider/dock_provider.dart';
+import '../provider/dock_window_inventory.dart';
 import '../provider/application_resolver.dart';
 import 'desktop_application_item.dart';
 import 'desktop_container.dart';
@@ -69,10 +70,10 @@ class _DesktopDockState extends State<DesktopDock> {
   final _pinnedApps = <String, ResolvedApplication>{};
   WindowEntry? _focusedWindow;
   Rect? _dockRect;
-  final _unsubscribe = <int, VoidCallback>{};
-  final _applications = <int, ResolvedApplication>{};
+  DockWindowInventory? _inventory;
+  WindowEntryId? _activeId;
   final _groups = <String, ValueNotifier<DockEntry>>{};
-  var _members = <String, List<int>>{};
+  var _members = <String, List<WindowEntryId>>{};
   List<SortableData<String>> _order = [];
 
   @override
@@ -144,49 +145,29 @@ class _DesktopDockState extends State<DesktopDock> {
     _unbind();
     _observedWm = wm;
     _unregisterTargets = wm.registerMinimizeTargetResolver(_minimizeTarget);
-    wm.managedWindowIds.addListener(_syncMembership);
     wm.activeWindowId.addListener(_syncFocus);
-    _syncMembership();
+    _inventory = DockWindowInventory(
+      manager: wm,
+      resolver: _desktopEntries!.resolver,
+      onMembershipChanged: _syncMembership,
+      onGroupChanged: _updateGroup,
+    );
+    _inventory!.attach();
   }
 
   void _unbind() {
     _unregisterTargets?.call();
     _unregisterTargets = null;
-    _observedWm?.managedWindowIds.removeListener(_syncMembership);
     _observedWm?.activeWindowId.removeListener(_syncFocus);
-    for (final detach in _unsubscribe.values) {
-      detach();
-    }
-    _unsubscribe.clear();
-    _applications.clear();
+    _inventory?.dispose();
+    _inventory = null;
+    _activeId = null;
     _members.clear();
   }
 
   void _syncMembership() {
-    final wm = _observedWm!;
-    final ids = wm.managedWindowIds.value.toSet();
-    _desktopEntries!.icons.retainWindows(ids);
-    for (final id in _unsubscribe.keys.toSet().difference(ids)) {
-      _unsubscribe.remove(id)!();
-      _applications.remove(id);
-    }
-    for (final id in ids.difference(_unsubscribe.keys.toSet())) {
-      final summary = wm.managedWindowInfo(id)!;
-      void changed() {
-        final previous = _applications[id]?.groupId;
-        final next = _desktopEntries!.resolver.forWindow(summary.value);
-        _applications[id] = next;
-        if (previous == next.groupId) {
-          _updateGroup(next.groupId);
-        } else {
-          _syncGroups(changedId: id);
-        }
-      }
-
-      summary.addListener(changed);
-      _unsubscribe[id] = () => summary.removeListener(changed);
-      _applications[id] = _desktopEntries!.resolver.forWindow(summary.value);
-    }
+    _desktopEntries!.icons
+        .retainWindows(_observedWm!.managedWindowIds.value.toSet());
     _syncGroups();
     _syncFocus();
   }
@@ -202,32 +183,39 @@ class _DesktopDockState extends State<DesktopDock> {
   void _refreshCatalog() {
     _resolvePins();
 
-    final wm = _observedWm;
-    if (wm == null) return;
-
-    for (final id in wm.managedWindowIds.value) {
-      _applications[id] =
-          _desktopEntries!.resolver.forWindow(wm.managedWindowInfo(id)!.value);
-    }
-
+    final inventory = _inventory;
+    if (inventory == null) return;
+    inventory.refreshCatalog(_desktopEntries!.resolver);
     _syncGroups(refreshAll: true);
   }
 
   void _syncFocus() {
     final wm = _observedWm!;
-    final ids = wm.managedWindowIds.value;
+    final previous = _activeId;
     final active = wm.activeWindowId.value;
-    final candidate = ids.isEmpty ? null : wm.clientWindow(ids.last);
+    _activeId = active;
+
+    // Native summaries already notify their groups on focus changes.
+    // Shell windows expose focus only through the manager's active ID.
+    if (previous != active) {
+      for (final id in [previous, active]) {
+        final app = _inventory![id];
+        if (app != null && app.window == null) _updateGroup(app.groupId);
+      }
+    }
+
     final focused = active == null ? null : wm.windowById(active);
-    _setFocusedWindow(focused?.backendViewId == null ? candidate : focused);
+    final lastClient = wm.managedWindowIds.value.lastOrNull;
+    final fallback = lastClient == null ? null : wm.clientWindow(lastClient);
+    _setFocusedWindow(focused ?? fallback);
   }
 
-  void _syncGroups({int? changedId, bool refreshAll = false}) {
+  void _syncGroups({bool refreshAll = false}) {
     final before = _members;
-
     _members = {for (final key in _pinnedApps.keys) key: []};
-    for (final id in _observedWm!.managedWindowIds.value) {
-      _members.putIfAbsent(_applications[id]!.groupId, () => []).add(id);
+    final inventory = _inventory!;
+    for (final id in inventory.order) {
+      _members.putIfAbsent(inventory[id]!.groupId, () => []).add(id);
     }
 
     // A window can gain an application ID after mapping. Keep its slot when
@@ -239,8 +227,8 @@ class _DesktopDockState extends State<DesktopDock> {
         order.add(item);
         remaining.remove(item.data);
       } else {
-        for (final id in before[item.data] ?? const <int>[]) {
-          final next = _applications[id]?.groupId;
+        for (final id in before[item.data] ?? const <WindowEntryId>[]) {
+          final next = inventory[id]?.groupId;
           if (next != null &&
               !before.containsKey(next) &&
               remaining.remove(next)) {
@@ -270,9 +258,7 @@ class _DesktopDockState extends State<DesktopDock> {
     }
 
     for (final key in _members.keys) {
-      if (refreshAll ||
-          !listEquals(before[key], _members[key]) ||
-          (changedId != null && _applications[changedId]?.groupId == key)) {
+      if (refreshAll || !listEquals(before[key], _members[key])) {
         _updateGroup(key);
       }
     }
@@ -314,30 +300,35 @@ class _DesktopDockState extends State<DesktopDock> {
   }
 
   void _updateGroup(String groupId) {
-    final group = [for (final id in _members[groupId]!) _applications[id]!];
-    final focused = group.where((app) => app.window!.focused).firstOrNull;
-    final application = focused ?? group.lastOrNull ?? _pinnedApps[groupId]!;
+    final group = _members[groupId]!;
+    final wm = _observedWm!;
+    final active = wm.activeWindowId.value;
+    final focused = group.contains(active);
+    final application = group.isEmpty
+        ? _pinnedApps[groupId]!
+        : _inventory![focused ? active : group.last]!;
 
     final item = DockEntry.application(
       item: groupId,
       application: application,
       state: group.isEmpty
           ? DesktopApplicationItemState.none
-          : focused == null
-              ? DesktopApplicationItemState.open
-              : DesktopApplicationItemState.focused,
+          : focused
+              ? DesktopApplicationItemState.focused
+              : DesktopApplicationItemState.open,
       onPressed: group.isEmpty
           ? null
           : () {
-              final target = group.firstWhere((app) => !app.window!.focused,
+              final target = group.firstWhere((id) => id != active,
                   orElse: () => group.first);
-              _focusBackendWindow(target.window!.viewId);
+              final window = wm.windowById(target);
+              if (window != null) wm.activateWindow(window);
             },
       onQuit: group.isEmpty
           ? null
           : () {
-              for (final item in group) {
-                _requestCloseBackendWindow(item.window!.viewId);
+              for (final id in group) {
+                _requestClose(wm, id);
               }
             },
     );
@@ -376,13 +367,7 @@ class _DesktopDockState extends State<DesktopDock> {
   }
 
   Rect? _minimizeTarget(WindowEntryId id) {
-    final wm = _observedWm;
-    if (wm == null) return null;
-
-    final view = _applications.keys
-        .where((view) => wm.clientWindow(view)?.id == id)
-        .firstOrNull;
-    final key = _iconKeys[_applications[view]?.groupId];
+    final key = _iconKeys[_inventory![id]?.groupId];
     if (key == null) return null;
 
     // The slot stays at its shown position while the contents slide away.
@@ -482,25 +467,15 @@ class _DesktopDockState extends State<DesktopDock> {
     }
   }
 
-  void _focusBackendWindow(int viewId) {
-    final wm = _observedWm;
-    if (wm == null) {
-      return;
-    }
-    final target = wm.clientWindow(viewId);
-    if (target != null) {
-      wm.activateWindow(target);
-    }
-  }
-
-  void _requestCloseBackendWindow(int viewId) {
-    final wm = _observedWm;
-    if (wm == null) {
-      return;
-    }
-    final target = wm.clientWindow(viewId);
-    if (target != null) {
-      wm.requestClose(target.id);
+  Future<void> _requestClose(WindowManagerState wm, WindowEntryId id) async {
+    try {
+      await wm.requestClose(id);
+    } catch (error, stack) {
+      FlutterError.reportError(FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        context: ErrorDescription('closing dock window $id'),
+      ));
     }
   }
 
@@ -550,11 +525,7 @@ class _DesktopDockState extends State<DesktopDock> {
                           final pinned = _pinnedApps.containsKey(group.data);
                           return DesktopApplicationContextMenu(
                             key: ValueKey<String>("dock-app-${entry.item!}"),
-                            entryId:
-                                entry.application?.desktopId ?? entry.item!,
-                            onOpenDetailsAction: () {
-                              // TODO
-                            },
+                            entryId: id,
                             onQuitAction: entry.onQuit,
                             onPinToDockAction: id == null || pinned
                                 ? null

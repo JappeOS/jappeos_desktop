@@ -45,6 +45,9 @@ import 'desktop_overlay_manager/desktop_osd_layer.dart';
 import 'desktop_overlay_manager/overlays/audio_input_overlay.dart';
 import 'desktop_overlay_manager/overlays/audio_output_overlay.dart';
 import 'lifecycle_handler.dart';
+import 'portals/authentication/authentication_portal.dart';
+import 'portals/portal_controller.dart';
+import 'portals/portal_registry.dart';
 import 'provider/greeter_lockscreen_provider.dart';
 import 'provider/desktop_entry_provider.dart';
 import 'provider/gpu_info_provider.dart';
@@ -71,6 +74,7 @@ class DesktopState extends State<Desktop> {
 
   late final DesktopMenuController _menuController;
   final DesktopMenuRegistry _menuRegistry = DesktopMenuRegistry();
+  final PortalRegistry _portalRegistry = PortalRegistry();
   late final GlobalKeybindService _keybinds;
   bool _disableWindowManger = false;
   Future<void>? _greeterInitFuture;
@@ -99,11 +103,13 @@ class DesktopState extends State<Desktop> {
     _menuRegistry.register(QuickSettingsMenuEntry());
     _menuRegistry.register(NotificationMenuEntry());
     _menuRegistry.register(SwitcherMenuEntry());
+    _portalRegistry.register(AuthenticationPortal());
     _keybinds = GlobalKeybindService();
   }
 
   @override
   void dispose() {
+    _portalRegistry.dispose();
     _keybinds.dispose();
     super.dispose();
   }
@@ -147,10 +153,14 @@ class DesktopState extends State<Desktop> {
         actions: _actions,
         keybinds: _keybinds,
         disableWindowManager: _disableWindowManger,
-        wrapBuilder: (_, p1) => DesktopKeybinds(
-          registry: _menuRegistry,
-          menuController: _menuController,
-          child: GlobalCursorGate(child: p1),
+        wrapBuilder: (_, p1) => PortalWidget(
+          windowManager: _wmControllerKey,
+          registry: _portalRegistry,
+            child: DesktopKeybinds(
+            registry: _menuRegistry,
+            menuController: _menuController,
+            child: GlobalCursorGate(child: p1),
+          ),
         ),
         monitorLayoutBuilder: (p0, p1) {
           for (int i = 0; i < p1.length; i++) {
@@ -345,7 +355,7 @@ class DesktopState extends State<Desktop> {
         bgSecondaryColor: Color(0xFFF5F5F5).getContrastColor(extraTranspConstrast),
         surfaceOpacity: surfaceOpacity,
       ),
-      mutedForeground: Color(0xFF737373),
+      mutedForeground: Color.fromARGB(255, 75, 75, 75),
       accent: _calculateTransparentColorClamped(
         bgColor: bgColor,
         bgSecondaryColor: Color(0xFFF5F5F5).getContrastColor(extraTranspConstrast),

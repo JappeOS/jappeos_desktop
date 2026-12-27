@@ -34,14 +34,29 @@ class ApplicationIcon extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => IconRequestView(
-    request: service.request(
-      application,
+  Widget build(BuildContext context) {
+    final fallback = Icon(Icons.settings_applications, size: size);
+    final icon = application.localIcon;
+    if (icon != null) {
+      return Image(
+        key: ValueKey(application.groupId),
+        image: icon,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => fallback,
+      );
+    }
+    return IconRequestView(
+      request: service.request(
+        application,
+        size: size,
+        dpr: MediaQuery.devicePixelRatioOf(context),
+      ),
+      identity: (service, application.groupId),
       size: size,
-      dpr: MediaQuery.devicePixelRatioOf(context)
-    ),
-    identity: (service, application.groupId),
-    size: size,
-    fallback: Icon(Icons.settings_applications, size: size),
-  );
+      fallback: fallback,
+    );
+  }
 }
