@@ -130,12 +130,16 @@ class _AuthenticationSessionWindowState extends State<_AuthenticationSessionWind
               ),
               transitionBuilder: (child, animation) => SlideTransition(
                 position: Tween(
-                  begin: Offset(child.key == _pageKey ? 1 : -1, 0),
+                  begin: Offset(child.key == ValueKey(_pageKey) ? 1 : -1, 0),
                   end: Offset.zero,
                 ).animate(animation),
                 child: child,
               ),
-              child: _AuthenticationSessionPage(key: _pageKey, session: session),
+              child: Padding(
+                key: ValueKey(_pageKey),
+                padding: EdgeInsets.all(4 * theme.scaling),
+                child: _AuthenticationSessionPage(key: _pageKey, session: session),
+              ),
             ),
           ),
         ),
@@ -156,6 +160,9 @@ class _AuthenticationSessionWindowState extends State<_AuthenticationSessionWind
           PrimaryButton(
             onPressed: live && session.state == AuthenticationState.waitingForResponse
                 ? () => _pageKey.currentState?.submit()
+                : null,
+            leading: !live || session.state != AuthenticationState.waitingForResponse
+                ? const CircularProgressIndicator()
                 : null,
             child: const Text("Authenticate"),
           ),
@@ -270,6 +277,11 @@ class _AuthenticationSessionPageState extends State<_AuthenticationSessionPage> 
           placeholder: Text(session.prompt),
           obscureText: !session.echoOn,
           onSubmitted: (_) => submit(),
+          features: [
+            const InputFeature.passwordToggle(
+              mode: PasswordPeekMode.hold,
+            ),
+          ],
         ),
         if (session.infoMessage.isNotEmpty)
           Text(session.infoMessage).small().muted(),
@@ -278,6 +290,24 @@ class _AuthenticationSessionPageState extends State<_AuthenticationSessionPage> 
             session.errorMessage,
             style: theme.typography.small.copyWith(color: Colors.orange),
           ),
+        Accordion(
+          items: [
+            AccordionItem(
+              trigger: AccordionTrigger(child: Text('Details')),
+              content: Table(
+                rows: [
+                  for (final detail in {"Action": session.actionId, ...session.details}.entries)
+                    TableRow(
+                      cells: [
+                        TableCell(child: Text(detail.key)),
+                        TableCell(child: Text(detail.value)),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
