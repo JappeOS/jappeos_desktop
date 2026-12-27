@@ -14,6 +14,7 @@
 //  You should have received a copy of the GNU Affero General Public License
 //  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import 'package:flutter/foundation.dart';
 import 'package:jdwm/jdwm.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
@@ -33,6 +34,7 @@ abstract class PortalEntry {
 
   PortalEntry();
 
+  @nonVirtual
   void setData(
     void Function(WindowEntry)? onCreateWindow,
     void Function(WindowEntry)? onRequestWindowClose,
@@ -43,38 +45,51 @@ abstract class PortalEntry {
     _context = context;
   }
 
-  /// Called when the window manager has been attached. Subscribe to events here.
-  /// `super.attach` must be called before anything else in the method.
-  @mustCallSuper
-  void attach() {
+  @nonVirtual
+  void doAttach() {
     if (_attached) return;
     if (_onCreateWindow == null || _onRequestWindowClose == null) {
       throw StateError("setData must be set with non-null values before attaching.");
     }
     _attached = true;
+    attach();
   }
 
-  /// Called when the window manager has been detached. Unsubscribe from events here.
-  @mustCallSuper
-  void detach() {
+  @nonVirtual
+  void doDetach() {
     if (!_attached) return;
-    _onCreateWindow = null;
-    _onRequestWindowClose = null;
-    _context = null;
-    _attached = false;
+    try {
+      detach();
+    } finally {
+      _onCreateWindow = null;
+      _onRequestWindowClose = null;
+      _context = null;
+      _attached = false;
+    }
   }
+
+  /// Called when the window manager has been attached. Subscribe to events here.
+  void attach();
+
+  /// Called when the window manager has been detached. Unsubscribe from events here.
+  void detach();
 
   /// Called when the portal entry is removed entirely.
   /// `super.dispose` should be called after everything else in the method.
   @mustCallSuper
   void dispose() {
-    detach();
-    _disposed = true;
+    try {
+      doDetach();
+    } finally {
+      _disposed = true;
+    }
   }
 
   /// Shows a window. Only call when attached.
+  @nonVirtual
   void showWindow(WindowEntry entry) => _onCreateWindow!(entry);
 
   /// Requests a window to close. Only call when attached.
+  @nonVirtual
   void requestWindowClose(WindowEntry entry) => _onRequestWindowClose!(entry);
 }

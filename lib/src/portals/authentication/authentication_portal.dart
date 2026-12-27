@@ -29,7 +29,6 @@ class AuthenticationPortal extends PortalEntry {
 
   @override
   void attach() {
-    super.attach();
     _auth = context!.read<AuthenticationAgentService>();
     _auth!.addListener(_onUpdate);
     _onUpdate();
@@ -38,7 +37,6 @@ class AuthenticationPortal extends PortalEntry {
   @override
   void detach() {
     _auth!.removeListener(_onUpdate);
-    super.detach();
   }
 
   void _onUpdate() {

@@ -36,8 +36,8 @@ class PortalRegistry {
     for (var i = entries.length - 1; i >= 0; i--) {
       try {
         _orderedEntries[i].dispose();
-      } catch (e) {
-        debugPrint("Failed to dispose PortalEntry: $e");
+      } catch (e, st) {
+        debugPrint("Failed to dispose PortalEntry: $e\n$st");
       }
     }
   }

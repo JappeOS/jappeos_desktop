@@ -77,18 +77,26 @@ class _PortalWidgetState extends State<PortalWidget> {
     _unbind();
     _observedWm = wm;
     for (final it in widget.registry.entries) {
-      it.setData(
-        (e) => _observedWm!.pushWindow(e),
-        (e) => _observedWm!.requestClose(e.id),
-        context,
-      );
-      it.attach();
+      try {
+        it.setData(
+          (e) => _observedWm!.pushWindow(e),
+          (e) => _observedWm!.requestClose(e.id),
+          context,
+        );
+        it.doAttach();
+      } catch (e, st) {
+        debugPrint("Failed to attach PortalEntry: $e\n$st");
+      }
     }
   }
 
   void _unbind() {
     for (final it in widget.registry.entries) {
-      it.detach();
+      try {
+        it.doDetach();
+      } catch (e, st) {
+        debugPrint("Failed to detach PortalEntry: $e\n$st");
+      }
     }
   }
 
