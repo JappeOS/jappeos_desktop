@@ -5,7 +5,7 @@ pkgname=('jappeos_desktop' 'jappeos_desktop_settingsd')
 pkgver=1.17.3
 _tag=dev-v1.17.3
 _jdwm_branch=main
-_wlroots_tag=0.19.0
+_wlroots_tag=0.19.3
 pkgrel=1
 pkgdesc='JappeOS desktop shell built with Flutter and JDWM'
 arch=('x86_64')
@@ -37,7 +37,7 @@ makedepends=(
   'unzip'
   'wayland'
   'wayland-protocols'
-  'wlroots0.19'
+  'wlroots0.19>=0.19.3-4'
 )
 options=('strip' '!debug')
 source=(
@@ -156,7 +156,15 @@ prepare() {
 }
 
 build() {
+  # The upstream package can satisfy the version constraint without the lease fixes.
+  if ! grep -qx '#define WLR_JAPPEOS_DRM_LEASE_V1 1' \
+      /usr/include/wlroots-0.19/wlr/types/wlr_drm_lease_v1.h; then
+    echo "JDWM requires the JappeOS wlroots DRM lease patches" >&2
+    return 1
+  fi
+  export WLR_ROOT_ARCH_NATIVE=/usr
   cd "$(_repo_root)"
+  export WLR_SRC_ROOT="$PWD/vendor/wlroots"
 
   # jappeos_desktop
 
@@ -193,7 +201,7 @@ package_jappeos_desktop() {
     'seatd'
     'systemd-libs'
     'wayland'
-    'wlroots0.19'
+    'wlroots0.19>=0.19.3-4'
     'xcb-util-renderutil'
     'xcb-util-wm'
     'xorg-xwayland'
