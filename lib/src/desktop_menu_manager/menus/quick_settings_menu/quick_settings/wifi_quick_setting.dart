@@ -112,7 +112,7 @@ class WifiQuickSetting extends StatelessWidget
       icon: _icon(network),
       isEnabled: enabled,
       subtitle: subtitle,
-      hasDetails: true,
+      hasDetails: hasDetails,
       onToggle: () => _toggle(network),
       onOpenDetails: () => QuickSettingsDetailsController.of(context).open(this),
     );
@@ -491,12 +491,12 @@ class _WifiNetworkItemState extends State<_WifiNetworkItem>
     return Row(
       spacing: 8 * theme.scaling,
       children: [
-        Icon(Icons.lock),
+        const Icon(Icons.lock),
         Expanded(
           child: TextField(
             autofocus: true,
             features: [
-              InputFeature.passwordToggle(
+              const InputFeature.passwordToggle(
                 visibility: InputFeatureVisibility.textNotEmpty,
                 mode: PasswordPeekMode.hold,
               ),

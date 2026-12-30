@@ -22,6 +22,7 @@ import '../../desktop_menu_entry.dart';
 import 'quick_settings/audio_input_quick_setting.dart';
 import 'quick_settings/battery_quick_setting.dart';
 import 'quick_settings/bluetooth_quick_setting.dart';
+import 'quick_settings/virtual_reality_quick_setting.dart';
 import 'quick_settings_menu.dart';
 import 'quick_settings/audio_output_quick_setting.dart';
 import 'quick_settings/brightness_quick_setting.dart';
@@ -38,6 +39,7 @@ class QuickSettingsMenuEntry extends DesktopMenuEntry {
     const WifiQuickSetting(),
     const EthernetQuickSetting(),
     const BluetoothQuickSetting(),
+    const VirtualRealityQuickSetting(),
     const ThemeQuickSetting(),
     const BrightnessQuickSetting(),
   ];

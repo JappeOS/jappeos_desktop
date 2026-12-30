@@ -397,7 +397,7 @@ packages:
     description:
       path: "."
       ref: dev
-      resolved-ref: d86502a9e2aaa8e2488f6c903ba8ecde2dcc7e73
+      resolved-ref: "7bcf057cf8a98938461444b67fcb39beb2574055"
       url: "https://github.com/JappeOS/jappeos_services.git"
     source: git
     version: "1.0.0+1"

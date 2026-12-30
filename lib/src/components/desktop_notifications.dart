@@ -23,6 +23,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' hide Notification;
 import '../constants.dart';
 import '../provider/application_icon_service.dart';
 import '../provider/desktop_entry_provider.dart';
+import 'animated_dropdown_arrow_icon.dart';
 import 'desktop_container.dart';
 import 'mixed_icon.dart';
 import 'time_ago.dart';
@@ -338,12 +339,7 @@ class _NotificationContentState extends State<NotificationContent> {
 
   Widget _arrowIconButton(void Function() onPressed) => _hovered ? IconButton(
     onPressed: onPressed,
-    icon: AnimatedRotation(
-      turns: _expanded ? 0.5 : 0,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-      child: const Icon(Icons.keyboard_arrow_down),
-    ),
+    icon: AnimatedDropdownArrowIcon(expanded: _expanded),
     size: ButtonSize.small,
     variance: ButtonVariance.secondary,
   ) : const SizedBox.shrink();
