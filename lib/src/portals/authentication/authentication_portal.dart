@@ -105,42 +105,32 @@ class _AuthenticationSessionWindowState extends State<_AuthenticationSessionWind
       child: PortalDialogWindowBase(
         title: const Text("Authentication Required"),
         leading: const Icon(Icons.lock),
-        content: ClipRect(
-          child: AnimatedSize(
+        content: AnimatedSize(
+          duration: kDefaultDuration,
+          curve: Curves.easeInOutCubic,
+          alignment: Alignment.topCenter,
+          child: AnimatedSwitcher(
             duration: kDefaultDuration,
-            curve: Curves.easeInOutCubic,
-            alignment: Alignment.topCenter,
-            child: AnimatedSwitcher(
-              duration: kDefaultDuration,
-              switchInCurve: Curves.easeInOutCubic,
-              switchOutCurve: Curves.easeInOutCubic,
-              // Size to the incoming page only.
-              layoutBuilder: (current, previous) => Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  for (final child in previous)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: ExcludeFocus(child: IgnorePointer(child: child)),
-                    ),
-                  if (current != null) current,
-                ],
-              ),
-              transitionBuilder: (child, animation) => SlideTransition(
-                position: Tween(
-                  begin: Offset(child.key == ValueKey(_pageKey) ? 1 : -1, 0),
-                  end: Offset.zero,
-                ).animate(animation),
-                child: child,
-              ),
-              child: Padding(
-                key: ValueKey(_pageKey),
-                padding: EdgeInsets.all(4 * theme.scaling),
-                child: _AuthenticationSessionPage(key: _pageKey, session: session),
-              ),
+            switchInCurve: Curves.easeInOutCubic,
+            switchOutCurve: Curves.easeInOutCubic,
+            layoutBuilder: (current, previous) => Stack(
+              clipBehavior: Clip.none,
+              children: [
+                for (final child in previous)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: ExcludeFocus(child: IgnorePointer(child: child)),
+                  ),
+                if (current != null) current,
+              ],
             ),
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: child,
+            ),
+            child: _AuthenticationSessionPage(key: _pageKey, session: session),
           ),
         ),
         actions: [
