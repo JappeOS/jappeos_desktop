@@ -37,7 +37,7 @@ makedepends=(
   'unzip'
   'wayland'
   'wayland-protocols'
-  'wlroots0.19>=0.19.3-4'
+  'wlroots0.19>=0.19.3-5'
 )
 options=('strip' '!debug')
 source=(
@@ -156,10 +156,12 @@ prepare() {
 }
 
 build() {
-  # The upstream package can satisfy the version constraint without the lease fixes.
+  # The upstream package can satisfy the version constraint without the JappeOS extensions.
   if ! grep -qx '#define WLR_JAPPEOS_DRM_LEASE_V1 1' \
-      /usr/include/wlroots-0.19/wlr/types/wlr_drm_lease_v1.h; then
-    echo "JDWM requires the JappeOS wlroots DRM lease patches" >&2
+      /usr/include/wlroots-0.19/wlr/types/wlr_drm_lease_v1.h ||
+     ! grep -qx '#define WLR_JAPPEOS_DRM_CURSOR_COMMIT_V1 1' \
+      /usr/include/wlroots-0.19/wlr/backend/drm.h; then
+    echo "JDWM requires the JappeOS wlroots DRM lease and cursor patches" >&2
     return 1
   fi
   export WLR_ROOT_ARCH_NATIVE=/usr
@@ -201,7 +203,7 @@ package_jappeos_desktop() {
     'seatd'
     'systemd-libs'
     'wayland'
-    'wlroots0.19>=0.19.3-4'
+    'wlroots0.19>=0.19.3-5'
     'xcb-util-renderutil'
     'xcb-util-wm'
     'xorg-xwayland'
