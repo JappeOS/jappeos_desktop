@@ -31,26 +31,52 @@ class QuickSettingChipTile extends StatelessWidget {
     const shape = ButtonShape.rectangle;
 
     return Button(
-      style: item.isEnabled ? const ButtonStyle.primary(size: size, density: density, shape: shape) : const ButtonStyle.secondary(size: size, density: density, shape: shape),
+      style: item.isEnabled
+          ? const ButtonStyle.primary(
+              size: size,
+              density: density,
+              shape: shape,
+            )
+          : const ButtonStyle.secondary(
+              size: size,
+              density: density,
+              shape: shape,
+            ),
       onPressed: () => item.onToggle?.call(),
       child: Row(
         children: [
           Icon(item.icon),
           SizedBox(width: 8 * theme.scaling),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(item.title).medium(),
-              if (item.subtitle != null) Text(item.subtitle!).xSmall().withOpacity(0.7),
-            ],
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                  style: theme.typography.medium,
+                ),
+                if (item.subtitle != null)
+                  Text(
+                    item.subtitle!,
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ).xSmall().withOpacity(0.7),
+              ],
+            ),
           ),
-          const Spacer(),
           if (item.hasDetails) ...[
-            SizedBox(height: 30 * theme.scaling, child: VerticalDivider(color: Colors.gray.withValues(alpha: 0.5))),
+            SizedBox(
+              height: 30 * theme.scaling,
+              child: VerticalDivider(color: Colors.gray.withValues(alpha: 0.5)),
+            ),
             SizedBox(width: 8 * theme.scaling),
             IconButton(
-              variance: item.isEnabled ? ButtonVariance.primary : ButtonVariance.secondary,
+              variance: item.isEnabled
+                  ? ButtonVariance.primary
+                  : ButtonVariance.secondary,
               size: ButtonSize.normal,
               density: ButtonDensity.iconDense,
               onPressed: item.onOpenDetails,

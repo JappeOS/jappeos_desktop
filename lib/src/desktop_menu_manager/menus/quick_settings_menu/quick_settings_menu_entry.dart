@@ -38,7 +38,7 @@ class QuickSettingsMenuEntry extends DesktopMenuEntry {
     const AudioInputQuickSetting(),
     const WifiQuickSetting(),
     const EthernetQuickSetting(),
-    const BluetoothQuickSetting(),
+    //const BluetoothQuickSetting(),
     const VirtualRealityQuickSetting(),
     const ThemeQuickSetting(),
     const BrightnessQuickSetting(),

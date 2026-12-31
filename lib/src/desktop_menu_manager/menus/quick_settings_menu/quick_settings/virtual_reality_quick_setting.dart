@@ -93,10 +93,8 @@ class VirtualRealityQuickSetting extends StatelessWidget
     }
 
     String subtitle = '';
-    if (vr.sessionRunning) {
-      subtitle = "In Session: $headsetName";
-    } else if (vr.headsetConnected) {
-      subtitle = "Connected: $headsetName";
+    if (vr.headsetConnected || vr.sessionRunning) {
+      subtitle = headsetName;
     } else if (vr.pairingEnabled) {
       subtitle = "Pairing";
     } else if (vr.backendAvailable) {
