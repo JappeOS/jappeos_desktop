@@ -42,7 +42,20 @@ class VirtualRealityQuickSetting extends StatelessWidget
   @override
   Icon? createIcon(BuildContext context) {
     final vr = context.watch<VirtualRealityService>();
-    return _isEnabled(vr) ? Icon(_icon()) : null;
+    if (!_isEnabled(vr)) return null;
+
+    Color? color;
+    if (vr.sessionRunning) {
+      color = Colors.amber;
+    } else if (vr.headsetConnected) {
+      color = null;
+    } else if (vr.pairingEnabled) {
+      color = Colors.indigo;
+    } else if (vr.backendAvailable || vr.backendRunning) {
+      color = Theme.of(context).colorScheme.mutedForeground;
+    }
+
+    return Icon(_icon(), color: color);
   }
 
   @override
@@ -74,14 +87,16 @@ class VirtualRealityQuickSetting extends StatelessWidget
     final vr = context.watch<VirtualRealityService>();
     final enabled = _isEnabled(vr);
 
+    var headsetName = vr.headsetName.trim();
+    if (headsetName.isEmpty) {
+      headsetName = "Unknown";
+    }
+
     String subtitle = '';
-    if (vr.headsetConnected) {
-      final headsetName = vr.headsetName.trim();
-      if (headsetName.isNotEmpty) {
-        subtitle = headsetName;
-      } else {
-        subtitle = "Connected";
-      }
+    if (vr.sessionRunning) {
+      subtitle = "In Session: $headsetName";
+    } else if (vr.headsetConnected) {
+      subtitle = "Connected: $headsetName";
     } else if (vr.pairingEnabled) {
       subtitle = "Pairing";
     } else if (vr.backendAvailable) {
@@ -138,7 +153,6 @@ class _VirtualRealitySettings extends StatefulWidget {
 
 class _VirtualRealitySettingsState extends State<_VirtualRealitySettings> {
   bool _pairingToggleInProgress = false;
-  String _pairingPin = '';
 
   @override
   Widget build(BuildContext context) {
@@ -229,6 +243,7 @@ class _VirtualRealitySettingsState extends State<_VirtualRealitySettings> {
 
   List<Widget> _buildNotConnected(VirtualRealityService vr, ThemeData theme) {
     final pairing = vr.pairingEnabled;
+    final pairingPin = vr.pairingPin;
     return [
       OutlineButton(
         leading: const Icon(Icons.connect_without_contact),
@@ -240,7 +255,7 @@ class _VirtualRealitySettingsState extends State<_VirtualRealitySettings> {
               ),
         onPressed: () => _handlePairing(vr, !pairing),
         child: Text(
-          _pairingPin.isNotEmpty ? "Pairing (PIN: $_pairingPin)" : "Pairing",
+          pairingPin.isNotEmpty ? "Pairing (PIN: $pairingPin)" : "Pairing",
           textAlign: TextAlign.start,
           overflow: TextOverflow.ellipsis,
         ),
@@ -286,25 +301,17 @@ class _VirtualRealitySettingsState extends State<_VirtualRealitySettings> {
 
     setState(() => _pairingToggleInProgress = true);
 
-    String? pin;
     try {
       if (vr.pairingEnabled) {
         await vr.disablePairing();
       } else {
-        pin = await vr.enablePairing(60 * 5);
+        await vr.enablePairing(60 * 5);
       }
     } catch (e) {
       debugPrint("Failed to toggle pairing: $e");
     } finally {
       if (mounted) {
-        setState(() {
-          _pairingToggleInProgress = false;
-          if (pin != null) {
-            _pairingPin = pin;
-          } else {
-            _pairingPin = '';
-          }
-        });
+        setState(() => _pairingToggleInProgress = false);
       }
     }
   }
